@@ -380,7 +380,7 @@ async def admin_create_club(
     if db.query(Club).filter((Club.name == clean_name) | (Club.code == clean_code)).first():
         raise HTTPException(status_code=400, detail="A club with this name or code already exists.")
 
-    saved_logo = upload_image_asset(logo, "worldclassqwallo/clubs", clean_code, "uploads/clubs")
+    saved_logo = await upload_image_asset(logo, "worldclassqwallo/clubs", clean_code, "uploads/clubs")
     club = Club(
         name=clean_name,
         code=clean_code,
@@ -503,7 +503,7 @@ async def admin_register_player(
         raise HTTPException(status_code=404, detail="Selected club does not exist.")
 
     reg_no = generate_unique_reg_number(db, club.code, custom_reg_number)
-    saved_photo = upload_image_asset(photo, "worldclassqwallo/players", reg_no, "uploads/players")
+    saved_photo = await upload_image_asset(photo, "worldclassqwallo/players", reg_no, "uploads/players")
 
     issue_dt = date.today()
     exp_dt = add_three_years(issue_dt)
@@ -717,6 +717,76 @@ def admin_export_backup(token: str = Query(...), db: Session = Depends(get_db)):
     }
     log_audit(db, user.username, "EXPORT_BACKUP", "FULL_JSON", f"Exported {len(payload['players'])} players")
     return JSONResponse(content=payload, headers={"Content-Disposition": f'attachment; filename="WorldclassQwallo_Backup_{date.today().isoformat()}.json"'})
+    @app.put("/api/admin/clubs/{club_id}")
+async def admin_edit_club(
+    club_id: int,
+    name: str = Form(...),
+    code: str = Form(...),
+    category_scope: str = Form("Both"),
+    founded_year: str = Form("Unverified"),
+    history: str = Form(""),
+    achievements: str = Form(""),
+    logo: Optional[UploadFile] = File(None),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    require_roles(user, ["Super Administrator", "Registration Administrator"])
+    c = db.query(Club).filter(Club.id == club_id).first()
+    if not c:
+        raise HTTPException(status_code=404, detail="Club not found")
+    c.name = name.strip()
+    c.code = code.strip().upper()[:5]
+    c.category_scope = category_scope
+    c.founded_year = (founded_year or "Unverified").strip()
+    c.history = (history or "").strip()
+    c.achievements = (achievements or "").strip()
+    if logo and logo.filename:
+        c.logo_path = await upload_image_asset(logo, "worldclassqwallo/clubs", c.code, "uploads/clubs")
+    db.commit()
+    log_audit(db, user.username, "EDIT_CLUB", c.code, f"Updated club {c.name}")
+    return {"id": c.id, "name": c.name}
+
+@app.put("/api/admin/players/{player_id}")
+async def admin_edit_player(
+    player_id: int,
+    full_name: str = Form(...),
+    club_id: int = Form(...),
+    position: str = Form(...),
+    category: str = Form(...),
+    indigene_lga: str = Form("Aliero"),
+    status: str = Form("ACTIVE"),
+    photo: Optional[UploadFile] = File(None),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    require_roles(user, ["Super Administrator", "Registration Administrator"])
+    p = db.query(Player).filter(Player.id == player_id).first()
+    if not p:
+        raise HTTPException(status_code=404, detail="Player not found")
+    old_club = p.club.name if p.club else ""
+    new_club = db.query(Club).filter(Club.id == club_id).first()
+    if not new_club:
+        raise HTTPException(status_code=404, detail="Selected club not found")
+    p.full_name = full_name.strip()
+    p.club_id = new_club.id
+    p.position = position.strip()
+    p.category = normalize_category(category)
+    p.indigene_lga = (indigene_lga or "Aliero").strip()
+    p.status = status.strip().upper()
+    if photo and photo.filename:
+        p.photo_path = await upload_image_asset(photo, "worldclassqwallo/players", p.registration_number, "uploads/players")
+    if old_club != new_club.name:
+        db.add(PlayerHistory(
+            player_id=p.id,
+            club_name=new_club.name,
+            position=p.position,
+            season_or_period=f"Updated {date.today().strftime('%b %Y')}",
+            notes=f"Transferred/Updated from {old_club} to {new_club.name}",
+        ))
+    db.commit()
+    log_audit(db, user.username, "EDIT_PLAYER", p.registration_number, f"Updated {p.full_name} ({p.status})")
+    return {"id": p.id, "reg_number": p.registration_number}
+
 @app.get("/health", include_in_schema=False)
 def health_check(db: Session = Depends(get_db)):
     db.execute(text("SELECT 1"))
