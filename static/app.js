@@ -747,3 +747,220 @@ document.addEventListener("DOMContentLoaded", function () {
   rightTabs.forEach(function (t) { bar.appendChild(makeBtn(t)); });
   document.body.appendChild(bar);
 });
+document.addEventListener("DOMContentLoaded", function () {
+  var subnav = document.querySelector(".admin-subnav");
+  var dash = document.getElementById("admin-dashboard");
+  if (!subnav || !dash) return;
+
+  var setBtn = document.createElement("button");
+  setBtn.className = "btn btn-sm btn-gold";
+  setBtn.textContent = "Settings (Edit Clubs & Players)";
+  setBtn.onclick = function () {
+    document.querySelectorAll(".admin-panel").forEach(function (p) { p.style.display = "none"; });
+    panel.style.display = "block";
+    loadSettingsData();
+  };
+  subnav.appendChild(setBtn);
+
+  var panel = document.createElement("div");
+  panel.id = "panel-settings-edit";
+  panel.className = "card admin-panel";
+  panel.style.display = "none";
+
+  var heading = document.createElement("h3");
+  heading.textContent = "Settings — Edit Clubs & Players";
+  panel.appendChild(heading);
+
+  var statusBox = document.createElement("div");
+  panel.appendChild(statusBox);
+
+  var editArea = document.createElement("div");
+  editArea.style.marginBottom = "1rem";
+  panel.appendChild(editArea);
+
+  var clubsList = document.createElement("div");
+  clubsList.style.marginBottom = "1.25rem";
+  panel.appendChild(clubsList);
+
+  var playersList = document.createElement("div");
+  panel.appendChild(playersList);
+
+  dash.appendChild(panel);
+
+  function showStatus(text, ok) {
+    statusBox.textContent = text;
+    statusBox.className = ok ? "alert alert-ok" : "alert alert-err";
+  }
+
+  function makeField(labelTxt, inputEl) {
+    var wrap = document.createElement("div");
+    wrap.style.marginBottom = "0.6rem";
+    var lbl = document.createElement("label");
+    lbl.textContent = labelTxt;
+    wrap.appendChild(lbl);
+    wrap.appendChild(inputEl);
+    return wrap;
+  }
+
+  async function loadSettingsData() {
+    var tok = localStorage.getItem("afa_token") || "";
+    var headers = { "Authorization": "Bearer " + tok };
+    var [cRes, pRes] = await Promise.all([
+      fetch("/api/public/clubs"),
+      fetch("/api/admin/players", { headers: headers })
+    ]);
+    var clubs = cRes.ok ? await cRes.json() : [];
+    var players = pRes.ok ? await pRes.json() : [];
+
+    clubsList.replaceChildren();
+    var ch = document.createElement("h4");
+    ch.textContent = "Registered Clubs (Tap Edit to Upload Logo or Update Info)";
+    clubsList.appendChild(ch);
+
+    clubs.forEach(function (c) {
+      var row = document.createElement("div");
+      row.className = "match-card";
+      var label = document.createElement("strong");
+      label.textContent = c.code + " — " + c.name + " (" + c.scope + ") ";
+      row.appendChild(label);
+
+      var btn = document.createElement("button");
+      btn.className = "btn btn-sm btn-gold";
+      btn.textContent = "Edit Club / Upload Logo";
+      btn.onclick = function () {
+        editArea.replaceChildren();
+        var box = document.createElement("div");
+        box.className = "card";
+        box.style.border = "2px solid var(--gold)";
+
+        var t = document.createElement("h4");
+        t.textContent = "Editing Club: " + c.name;
+        box.appendChild(t);
+
+        var nameIn = document.createElement("input"); nameIn.value = c.name;
+        var codeIn = document.createElement("input"); codeIn.value = c.code;
+        var scopeIn = document.createElement("input"); scopeIn.value = c.scope;
+        var yearIn = document.createElement("input"); yearIn.value = c.founded_year || "Unverified";
+        var histIn = document.createElement("textarea"); histIn.rows = 2; histIn.value = c.history || "";
+        var achIn = document.createElement("textarea"); achIn.rows = 2; achIn.value = c.achievements || "";
+        var fileIn = document.createElement("input"); fileIn.type = "file"; fileIn.accept = "image/*";
+
+        box.appendChild(makeField("Club Name", nameIn));
+        box.appendChild(makeField("Club Code (2-5 Letters)", codeIn));
+        box.appendChild(makeField("Category Scope (Senior / U17 / Both)", scopeIn));
+        box.appendChild(makeField("Year Founded", yearIn));
+        box.appendChild(makeField("Club History", histIn));
+        box.appendChild(makeField("Achievements", achIn));
+        box.appendChild(makeField("Upload / Replace Official Club Logo", fileIn));
+
+        var saveBtn = document.createElement("button");
+        saveBtn.className = "btn btn-green";
+        saveBtn.textContent = "Save Club Changes";
+        saveBtn.onclick = async function () {
+          var fd = new FormData();
+          fd.append("name", nameIn.value);
+          fd.append("code", codeIn.value);
+          fd.append("category_scope", scopeIn.value);
+          fd.append("founded_year", yearIn.value);
+          fd.append("history", histIn.value);
+          fd.append("achievements", achIn.value);
+          if (fileIn.files && fileIn.files[0]) fd.append("logo", fileIn.files[0]);
+
+          var res = await fetch("/api/admin/clubs/" + c.id, { method: "PUT", headers: headers, body: fd });
+          if (res.ok) {
+            showStatus("Club updated successfully!", true);
+            editArea.replaceChildren();
+            loadSettingsData();
+          } else {
+            var err = await res.json().catch(function () { return {}; });
+            showStatus(err.detail || "Failed to update club.", false);
+          }
+        };
+        box.appendChild(saveBtn);
+        editArea.appendChild(box);
+        box.scrollIntoView({ behavior: "smooth" });
+      };
+      row.appendChild(btn);
+      clubsList.appendChild(row);
+    });
+
+    playersList.replaceChildren();
+    var ph = document.createElement("h4");
+    ph.textContent = "Registered Players (Tap Edit to Update Info or Passport)";
+    playersList.appendChild(ph);
+
+    players.forEach(function (p) {
+      var row = document.createElement("div");
+      row.className = "match-card";
+      var label = document.createElement("strong");
+      label.textContent = p.reg_number + " — " + p.full_name + " (" + p.club_name + " | " + p.status + ") ";
+      row.appendChild(label);
+
+      var btn = document.createElement("button");
+      btn.className = "btn btn-sm";
+      btn.textContent = "Edit Player / Passport";
+      btn.onclick = function () {
+        editArea.replaceChildren();
+        var box = document.createElement("div");
+        box.className = "card";
+        box.style.border = "2px solid var(--gold)";
+
+        var t = document.createElement("h4");
+        t.textContent = "Editing Player: " + p.full_name + " (" + p.reg_number + ")";
+        box.appendChild(t);
+
+        var nameIn = document.createElement("input"); nameIn.value = p.full_name;
+        var clubSel = document.createElement("select");
+        clubs.forEach(function (cl) {
+          var opt = document.createElement("option");
+          opt.value = cl.id;
+          opt.textContent = cl.name;
+          if (cl.id === p.club_id) opt.selected = true;
+          clubSel.appendChild(opt);
+        });
+        var posIn = document.createElement("input"); posIn.value = p.position;
+        var catIn = document.createElement("input"); catIn.value = p.category;
+        var lgaIn = document.createElement("input"); lgaIn.value = p.indigene_lga || "Aliero";
+        var statIn = document.createElement("input"); statIn.value = p.status || "ACTIVE";
+        var photoIn = document.createElement("input"); photoIn.type = "file"; photoIn.accept = "image/*";
+
+        box.appendChild(makeField("Full Name", nameIn));
+        box.appendChild(makeField("Club", clubSel));
+        box.appendChild(makeField("Position (Goalkeeper / Defender / Midfielder / Forward)", posIn));
+        box.appendChild(makeField("Category (Senior / U17)", catIn));
+        box.appendChild(makeField("Indigene LGA", lgaIn));
+        box.appendChild(makeField("Status (ACTIVE / SUSPENDED)", statIn));
+        box.appendChild(makeField("Upload / Replace Passport Photo", photoIn));
+
+        var saveBtn = document.createElement("button");
+        saveBtn.className = "btn btn-green";
+        saveBtn.textContent = "Save Player Changes";
+        saveBtn.onclick = async function () {
+          var fd = new FormData();
+          fd.append("full_name", nameIn.value);
+          fd.append("club_id", clubSel.value);
+          fd.append("position", posIn.value);
+          fd.append("category", catIn.value);
+          fd.append("indigene_lga", lgaIn.value);
+          fd.append("status", statIn.value);
+          if (photoIn.files && photoIn.files[0]) fd.append("photo", photoIn.files[0]);
+
+          var res = await fetch("/api/admin/players/" + p.id, { method: "PUT", headers: headers, body: fd });
+          if (res.ok) {
+            showStatus("Player updated successfully!", true);
+            editArea.replaceChildren();
+            loadSettingsData();
+          } else {
+            var err = await res.json().catch(function () { return {}; });
+            showStatus(err.detail || "Failed to update player.", false);
+          }
+        };
+        box.appendChild(saveBtn);
+        editArea.appendChild(box);
+        box.scrollIntoView({ behavior: "smooth" });
+      };
+      row.appendChild(btn);
+      playersList.appendChild(row);
+    });
+  }
+});
