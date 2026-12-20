@@ -717,7 +717,8 @@ def admin_export_backup(token: str = Query(...), db: Session = Depends(get_db)):
     }
     log_audit(db, user.username, "EXPORT_BACKUP", "FULL_JSON", f"Exported {len(payload['players'])} players")
     return JSONResponse(content=payload, headers={"Content-Disposition": f'attachment; filename="WorldclassQwallo_Backup_{date.today().isoformat()}.json"'})
-    @app.put("/api/admin/clubs/{club_id}")
+    
+@app.put("/api/admin/clubs/{club_id}")
 async def admin_edit_club(
     club_id: int,
     name: str = Form(...),
