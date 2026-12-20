@@ -718,7 +718,8 @@ def admin_export_backup(token: str = Query(...), db: Session = Depends(get_db)):
     log_audit(db, user.username, "EXPORT_BACKUP", "FULL_JSON", f"Exported {len(payload['players'])} players")
     return JSONResponse(content=payload, headers={"Content-Disposition": f'attachment; filename="WorldclassQwallo_Backup_{date.today().isoformat()}.json"'})
 @app.get("/health", include_in_schema=False)
-def health_check():
+def health_check(db: Session = Depends(get_db)):
+    db.execute(text("SELECT 1"))
     return {"status": "ok"}
 
 @app.get("/robots.txt", include_in_schema=False)
