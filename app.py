@@ -228,19 +228,29 @@ def upload_image_asset(upload_file: Optional[UploadFile], folder: str, public_id
         shutil.copyfileobj(upload_file.file, f)
     return dest
 
-def generate_unique_reg_number(db: Session, club_code: str, custom_reg: Optional[str] = None) -> str:
-    if custom_reg and custom_reg.strip():
-        candidate = custom_reg.strip().upper()
-        if db.query(Player).filter(Player.registration_number == candidate).first():
-            raise HTTPException(status_code=400, detail=f"Registration number {candidate} already exists.")
-        return candidate
-    clean_code = (club_code or "ALR").strip().upper()[:3]
-    seq = db.query(Player).count() + 1
-    while True:
-        candidate = f"{REG_PREFIX}{seq:03d}{clean_code}"
-        if not db.query(Player).filter(Player.registration_number == candidate).first():
-            return candidate
-        seq += 1
+async def upload_image_asset(upload_file: Optional[UploadFile], folder: str, public_id: str, local_dir: str) -> Optional[str]:
+    if not upload_file or not upload_file.filename:
+        return None
+    ext = os.path.splitext(upload_file.filename)[1].lower() or ".jpg"
+    if ext not in [".jpg", ".jpeg", ".png", ".webp"]:
+        ext = ".jpg"
+    raw_bytes = await upload_file.read()
+    if not raw_bytes:
+        return None
+    c_url = (os.getenv("CLOUDINARY_URL") or "").strip()
+    if c_url.startswith("cloudinary://"):
+        try:
+            cloudinary.config(cloudinary_url=c_url, secure=True)
+            res = cloudinary.uploader.upload(raw_bytes, folder=folder, public_id=public_id, overwrite=True)
+            if res and res.get("secure_url"):
+                return res.get("secure_url")
+        except Exception as e:
+            print("Cloudinary fallback:", e)
+    os.makedirs(local_dir, exist_ok=True)
+    dest = f"{local_dir}/{public_id}{ext}"
+    with open(dest, "wb") as f:
+        f.write(raw_bytes)
+    return dest
 
 def seed_initial_data():
     default_pw = os.getenv("SUPERADMIN_PASSWORD", "AFA2026Launch!")
