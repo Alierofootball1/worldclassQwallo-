@@ -1434,3 +1434,231 @@ document.addEventListener("DOMContentLoaded", function () {
     });
   });
 });
+document.addEventListener("DOMContentLoaded", function () {
+  if (document.getElementById("wq-quick-settings-btn")) return;
+
+  function getTok() {
+    return (typeof authToken !== "undefined" && authToken) || localStorage.getItem("wq_token") || "";
+  }
+  function authHdr() {
+    var t = getTok();
+    return t ? { "Authorization": "Bearer " + t } : {};
+  }
+
+  var launchBtn = document.createElement("button");
+  launchBtn.id = "wq-quick-settings-btn";
+  launchBtn.type = "button";
+  launchBtn.textContent = "Settings: Edit Player / Club";
+  launchBtn.style.cssText = "position:fixed;right:12px;bottom:78px;z-index:1500;background:#E5A93C;color:#07152B;border:2px solid #07152B;border-radius:999px;padding:9px 14px;font-weight:800;font-size:12px;box-shadow:0 4px 14px rgba(0,0,0,.3);cursor:pointer;";
+  document.body.appendChild(launchBtn);
+
+  var modal = document.createElement("div");
+  modal.id = "wq-quick-settings-modal";
+  modal.style.cssText = "display:none;position:fixed;inset:0;z-index:2200;background:rgba(7,21,43,.8);padding:14px;overflow:auto;";
+  var card = document.createElement("div");
+  card.className = "card";
+  card.style.cssText = "max-width:480px;margin:20px auto;background:#fff;padding:16px;border-radius:14px;";
+  modal.appendChild(card);
+  document.body.appendChild(modal);
+
+  launchBtn.onclick = function () {
+    modal.style.display = "block";
+    renderHome("clubs");
+  };
+
+  function addField(parent, labelText, el) {
+    var wrap = document.createElement("div");
+    wrap.style.marginBottom = "8px";
+    var lbl = document.createElement("label");
+    lbl.textContent = labelText;
+    lbl.style.cssText = "display:block;font-size:12px;font-weight:700;margin-bottom:3px;";
+    el.style.cssText = "width:100%;padding:8px;box-sizing:border-box;";
+    wrap.appendChild(lbl);
+    wrap.appendChild(el);
+    parent.appendChild(wrap);
+  }
+
+  async function renderHome(tab) {
+    card.replaceChildren();
+    var top = document.createElement("div");
+    top.style.cssText = "display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;";
+    var title = document.createElement("h3");
+    title.style.margin = "0";
+    title.textContent = "Edit Player / Club";
+    var close = document.createElement("button");
+    close.type = "button";
+    close.className = "btn btn-sm";
+    close.textContent = "Close";
+    close.onclick = function () { modal.style.display = "none"; };
+    top.appendChild(title);
+    top.appendChild(close);
+    card.appendChild(top);
+
+    var tabs = document.createElement("div");
+    tabs.style.cssText = "display:flex;gap:8px;margin-bottom:10px;";
+    var bClub = document.createElement("button");
+    bClub.type = "button";
+    bClub.className = tab === "clubs" ? "btn btn-sm btn-gold" : "btn btn-sm";
+    bClub.textContent = "Clubs";
+    bClub.onclick = function () { renderHome("clubs"); };
+    var bPlayer = document.createElement("button");
+    bPlayer.type = "button";
+    bPlayer.className = tab === "players" ? "btn btn-sm btn-gold" : "btn btn-sm";
+    bPlayer.textContent = "Players";
+    bPlayer.onclick = function () { renderHome("players"); };
+    tabs.appendChild(bClub);
+    tabs.appendChild(bPlayer);
+    card.appendChild(tabs);
+
+    var msg = document.createElement("div");
+    card.appendChild(msg);
+
+    var formBox = document.createElement("div");
+    card.appendChild(formBox);
+
+    var listBox = document.createElement("div");
+    listBox.textContent = "Loading...";
+    card.appendChild(listBox);
+
+    var [cRes, pRes] = await Promise.all([
+      fetch("/api/public/clubs"),
+      fetch("/api/admin/players", { headers: authHdr() })
+    ]);
+    var clubs = cRes.ok ? await cRes.json() : [];
+    var players = pRes.ok ? await pRes.json() : [];
+    listBox.replaceChildren();
+
+    if (tab === "clubs") {
+      if (!clubs.length) {
+        listBox.textContent = "No clubs found yet.";
+        return;
+      }
+      clubs.forEach(function (c) {
+        var row = document.createElement("div");
+        row.className = "match-card";
+        row.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px;margin-bottom:6px;";
+        var txt = document.createElement("span");
+        txt.textContent = (c.code || "") + " - " + c.name;
+        var eb = document.createElement("button");
+        eb.type = "button";
+        eb.className = "btn btn-sm btn-gold";
+        eb.textContent = "Edit";
+        eb.onclick = function () {
+          formBox.replaceChildren();
+          var box = document.createElement("div");
+          box.className = "card";
+          box.style.cssText = "border:2px solid #E5A93C;padding:10px;margin-bottom:10px;";
+          var n = document.createElement("input"); n.value = c.name || "";
+          var cd = document.createElement("input"); cd.value = c.code || "";
+          var sc = document.createElement("input"); sc.value = c.scope || "Both";
+          var yr = document.createElement("input"); yr.value = c.founded_year || "Unverified";
+          var hi = document.createElement("textarea"); hi.rows = 2; hi.value = c.history || "";
+          var ac = document.createElement("textarea"); ac.rows = 2; ac.value = c.achievements || "";
+          var lg = document.createElement("input"); lg.type = "file"; lg.accept = "image/*";
+          addField(box, "Club Name", n);
+          addField(box, "Club Code", cd);
+          addField(box, "Category Scope (Senior / U17 / Both)", sc);
+          addField(box, "Founded Year", yr);
+          addField(box, "History", hi);
+          addField(box, "Achievements", ac);
+          addField(box, "New Logo (optional)", lg);
+          var sv = document.createElement("button");
+          sv.type = "button";
+          sv.className = "btn btn-sm btn-gold";
+          sv.textContent = "Save Club";
+          sv.onclick = async function () {
+            var fd = new FormData();
+            fd.append("name", n.value);
+            fd.append("code", cd.value);
+            fd.append("category_scope", sc.value);
+            fd.append("founded_year", yr.value);
+            fd.append("history", hi.value);
+            fd.append("achievements", ac.value);
+            if (lg.files && lg.files[0]) fd.append("logo", lg.files[0]);
+            var r = await fetch("/api/admin/clubs/" + c.id, { method: "PUT", headers: authHdr(), body: fd });
+            var d = await r.json().catch(function () { return {}; });
+            msg.className = r.ok ? "alert alert-ok" : "alert alert-err";
+            msg.textContent = r.ok ? "Club updated!" : (d.detail || "Sign in as Admin first.");
+            if (r.ok) renderHome("clubs");
+          };
+          box.appendChild(sv);
+          formBox.appendChild(box);
+        };
+        row.appendChild(txt);
+        row.appendChild(eb);
+        listBox.appendChild(row);
+      });
+    } else {
+      if (!pRes.ok) {
+        listBox.textContent = "Sign in as Admin first to edit players.";
+        return;
+      }
+      if (!players.length) {
+        listBox.textContent = "No players found yet.";
+        return;
+      }
+      players.forEach(function (p) {
+        var row = document.createElement("div");
+        row.className = "match-card";
+        row.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px;margin-bottom:6px;";
+        var txt = document.createElement("span");
+        txt.textContent = p.reg_number + " - " + p.full_name;
+        var eb = document.createElement("button");
+        eb.type = "button";
+        eb.className = "btn btn-sm btn-gold";
+        eb.textContent = "Edit";
+        eb.onclick = function () {
+          formBox.replaceChildren();
+          var box = document.createElement("div");
+          box.className = "card";
+          box.style.cssText = "border:2px solid #E5A93C;padding:10px;margin-bottom:10px;";
+          var fn = document.createElement("input"); fn.value = p.full_name || "";
+          var cl = document.createElement("select");
+          clubs.forEach(function (item) {
+            var opt = document.createElement("option");
+            opt.value = item.id;
+            opt.textContent = item.name;
+            if (item.id === p.club_id) opt.selected = true;
+            cl.appendChild(opt);
+          });
+          var po = document.createElement("input"); po.value = p.position || "Midfielder";
+          var ca = document.createElement("input"); ca.value = p.category || "Senior";
+          var lg = document.createElement("input"); lg.value = p.indigene_lga || "Aliero";
+          var st = document.createElement("input"); st.value = p.status || "ACTIVE";
+          var ph = document.createElement("input"); ph.type = "file"; ph.accept = "image/*";
+          addField(box, "Full Name", fn);
+          addField(box, "Club", cl);
+          addField(box, "Position", po);
+          addField(box, "Category (Senior / U17)", ca);
+          addField(box, "Indigene LGA", lg);
+          addField(box, "Status (ACTIVE / SUSPENDED)", st);
+          addField(box, "New Passport Photo (optional)", ph);
+          var sv = document.createElement("button");
+          sv.type = "button";
+          sv.className = "btn btn-sm btn-gold";
+          sv.textContent = "Save Player";
+          sv.onclick = async function () {
+            var fd = new FormData();
+            fd.append("full_name", fn.value);
+            fd.append("club_id", cl.value);
+            fd.append("position", po.value);
+            fd.append("category", ca.value);
+            fd.append("indigene_lga", lg.value);
+            fd.append("status", st.value);
+            if (ph.files && ph.files[0]) fd.append("photo", ph.files[0]);
+            var r = await fetch("/api/admin/players/" + p.id, { method: "PUT", headers: authHdr(), body: fd });
+            var d = await r.json().catch(function () { return {}; });
+            msg.className = r.ok ? "alert alert-ok" : "alert alert-err";
+            msg.textContent = r.ok ? "Player updated!" : (d.detail || "Sign in as Admin first.");
+            if (r.ok) renderHome("players");
+          };
+          box.appendChild(sv);
+          formBox.appendChild(box);
+        };
+        row.appendChild(txt);
+        row.appendChild(eb);
+        listBox.appendChild(row);
+      });
+    }
+  }
+});
