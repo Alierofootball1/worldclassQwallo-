@@ -479,6 +479,8 @@ def admin_list_players(user: User = Depends(get_current_user), db: Session = Dep
         }
         for p in players
     ]
+    
+from fastapi import Request
 @app.post("/api/admin/players")
 async def admin_register_player(
     request: Request,
