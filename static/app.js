@@ -463,9 +463,11 @@ async function registerPlayer() {
       headers: { 'Authorization': 'Bearer ' + authToken },
       body: fd
     });
-    const data = await res.json();
+        const rawText = await res.text();
+    let data = {};
+    try { data = JSON.parse(rawText); } catch (_) {}
     if (!res.ok) {
-      msg.innerHTML = `<div class="alert alert-err">${data.detail || 'Registration failed'}</div>`;
+      msg.innerHTML = `<div class="alert alert-err">${data.detail || rawText.slice(0, 180) || ("HTTP " + res.status)}</div>`;
       return;
     }
     msg.innerHTML = `<div class="alert alert-ok">Registered <strong>${data.full_name}</strong> (${data.reg_number}) &bull; Valid until ${data.expiry_date}!</div>`;
