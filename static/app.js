@@ -1201,3 +1201,208 @@ document.addEventListener('click', function (e) {
     nav.style.display = 'block';
   }
 });
+document.addEventListener("DOMContentLoaded", function () {
+  if (document.getElementById("wq-extra-features-ready")) return;
+  var marker = document.createElement("span");
+  marker.id = "wq-extra-features-ready";
+  marker.style.display = "none";
+  document.body.appendChild(marker);
+
+  var tok = function () {
+    return (typeof authToken !== "undefined" && authToken) || localStorage.getItem("wq_token") || "";
+  };
+
+  var bnav = document.querySelector(".wq-bottom-nav");
+  if (bnav && !document.getElementById("wq-livescores-btn")) {
+    var newsBtn = Array.from(bnav.querySelectorAll(".wq-bnav-btn")).find(function (b) {
+      return /news/i.test(b.textContent || "");
+    });
+    if (newsBtn) {
+      var liveBtn = document.createElement("button");
+      liveBtn.id = "wq-livescores-btn";
+      liveBtn.type = "button";
+      liveBtn.className = "wq-bnav-btn";
+      var ico = document.createElement("span");
+      ico.className = "wq-bnav-ico ico-fixtures";
+      var lbl = document.createElement("span");
+      lbl.textContent = "Livescores/Fixtures";
+      lbl.style.fontSize = "0.58rem";
+      lbl.style.lineHeight = "1.05";
+      lbl.style.textAlign = "center";
+      liveBtn.appendChild(ico);
+      liveBtn.appendChild(lbl);
+      liveBtn.onclick = function () {
+        var fixTarget = Array.from(bnav.querySelectorAll(".wq-bnav-btn")).find(function (b) {
+          return b !== liveBtn && /fixtures|table/i.test(b.textContent || "");
+        });
+        if (fixTarget) fixTarget.click();
+      };
+      newsBtn.insertAdjacentElement("afterend", liveBtn);
+    }
+  }
+
+  var navMenu = document.querySelector("#nav-menu, #mobile-menu, #drawer, .nav-menu, .mobile-menu, .drawer, header nav");
+  if (navMenu && !document.getElementById("wq-menu-print-ids")) {
+    var printMenuBtn = document.createElement("button");
+    printMenuBtn.id = "wq-menu-print-ids";
+    printMenuBtn.type = "button";
+    printMenuBtn.className = "btn btn-sm btn-gold";
+    printMenuBtn.style.margin = "6px";
+    printMenuBtn.textContent = "Print Player ID Cards (QR)";
+    printMenuBtn.onclick = openPrintIdModal;
+    navMenu.appendChild(printMenuBtn);
+  }
+
+  async function openPrintIdModal() {
+    var old = document.getElementById("wq-id-modal");
+    if (old) old.remove();
+    var modal = document.createElement("div");
+    modal.id = "wq-id-modal";
+    modal.style.cssText = "position:fixed;inset:0;background:rgba(7,21,43,.78);z-index:2000;display:flex;align-items:center;justify-content:center;padding:14px;";
+    var box = document.createElement("div");
+    box.className = "card";
+    box.style.cssText = "width:100%;max-width:440px;max-height:82vh;overflow:auto;background:#fff;padding:16px;";
+    var hdr = document.createElement("div");
+    hdr.style.cssText = "display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;";
+    var h = document.createElement("h3");
+    h.style.margin = "0";
+    h.textContent = "Print Player ID Cards (QR)";
+    var closeBtn = document.createElement("button");
+    closeBtn.className = "btn btn-sm";
+    closeBtn.textContent = "Close";
+    closeBtn.onclick = function () { modal.remove(); };
+    hdr.appendChild(h);
+    hdr.appendChild(closeBtn);
+    box.appendChild(hdr);
+
+    var list = document.createElement("div");
+    list.textContent = "Loading registered players...";
+    box.appendChild(list);
+    modal.appendChild(box);
+    document.body.appendChild(modal);
+
+    var res = await fetch("/api/admin/players", { headers: tok() ? { "Authorization": "Bearer " + tok() } : {} });
+    var players = res.ok ? await res.json() : [];
+    list.replaceChildren();
+    if (!players.length) {
+      list.textContent = "Sign in as Admin first to view and print registered player ID cards.";
+      return;
+    }
+    players.forEach(function (p) {
+      var row = document.createElement("div");
+      row.className = "match-card";
+      row.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;";
+      var info = document.createElement("div");
+      info.textContent = p.reg_number + " — " + p.full_name + " (" + (p.club_name || "") + ")";
+      var a = document.createElement("a");
+      a.href = "/print-id-card/" + encodeURIComponent(p.reg_number);
+      a.target = "_blank";
+      a.className = "btn btn-sm btn-gold";
+      a.textContent = "Print ID + QR";
+      row.appendChild(info);
+      row.appendChild(a);
+      list.appendChild(row);
+    });
+  }
+
+  var statsCard = document.createElement("div");
+  statsCard.id = "wq-auto-stats-card";
+  statsCard.className = "card";
+  statsCard.style.margin = "14px auto";
+  statsCard.style.maxWidth = "960px";
+  var mainWrap = document.querySelector("main") || document.querySelector(".container") || document.body;
+  var footerEl = document.querySelector(".wq-footer");
+  if (footerEl && footerEl.parentNode) {
+    footerEl.parentNode.insertBefore(statsCard, footerEl);
+  } else {
+    mainWrap.appendChild(statsCard);
+  }
+
+  async function refreshLeaderboards() {
+    var r = await fetch("/api/public/stats/leaders");
+    if (!r.ok) return;
+    var data = await r.json();
+    statsCard.replaceChildren();
+    var title = document.createElement("h3");
+    title.textContent = "Auto-Updating Season Stats";
+    statsCard.appendChild(title);
+
+    [
+      ["Top Scorers", data.top_scorers || [], "goals", "Goals"],
+      ["Top Assists", data.top_assists || [], "assists", "Assists"]
+    ].forEach(function (cfg) {
+      var sub = document.createElement("h4");
+      sub.style.marginTop = "10px";
+      sub.textContent = cfg[0];
+      statsCard.appendChild(sub);
+      if (!cfg[1].length) {
+        var empty = document.createElement("p");
+        empty.style.fontSize = "0.85rem";
+        empty.textContent = "No recorded " + cfg[2] + " yet.";
+        statsCard.appendChild(empty);
+        return;
+      }
+      cfg[1].forEach(function (item, idx) {
+        var row = document.createElement("div");
+        row.className = "match-card";
+        row.style.cssText = "display:flex;justify-content:space-between;padding:6px 10px;margin-bottom:4px;";
+        var left = document.createElement("span");
+        left.textContent = (idx + 1) + ". " + item.full_name + " (" + item.club_name + ")";
+        var right = document.createElement("strong");
+        right.textContent = item[cfg[2]] + " " + cfg[3];
+        row.appendChild(left);
+        row.appendChild(right);
+        statsCard.appendChild(row);
+      });
+    });
+  }
+
+  refreshLeaderboards();
+  setInterval(refreshLeaderboards, 30000);
+
+  var adminDash = document.getElementById("admin-dashboard");
+  if (adminDash && !document.getElementById("wq-stat-logger")) {
+    var logger = document.createElement("div");
+    logger.id = "wq-stat-logger";
+    logger.className = "card";
+    logger.style.marginTop = "12px";
+    var lh = document.createElement("h4");
+    lh.textContent = "Record Match Goals & Assists (Updates Leaderboards)";
+    logger.appendChild(lh);
+    var pSel = document.createElement("select");
+    var gIn = document.createElement("input"); gIn.type = "number"; gIn.min = "0"; gIn.value = "1"; gIn.placeholder = "Goals";
+    var aIn = document.createElement("input"); aIn.type = "number"; aIn.min = "0"; aIn.value = "0"; aIn.placeholder = "Assists";
+    var mIn = document.createElement("input"); mIn.placeholder = "Match label (e.g. Week 1)";
+    var sBtn = document.createElement("button"); sBtn.type = "button"; sBtn.className = "btn btn-sm btn-gold"; sBtn.textContent = "Save Goal / Assist";
+    var sMsg = document.createElement("div");
+    sBtn.onclick = async function () {
+      var fd = new FormData();
+      fd.append("player_id", pSel.value);
+      fd.append("goals", gIn.value);
+      fd.append("assists", aIn.value);
+      fd.append("match_label", mIn.value);
+      var res = await fetch("/api/admin/stats", {
+        method: "POST",
+        headers: tok() ? { "Authorization": "Bearer " + tok() } : {},
+        body: fd
+      });
+      sMsg.textContent = res.ok ? "Stats saved and leaderboards updated!" : "Sign in as Admin and enter at least 1 goal or assist.";
+      if (res.ok) refreshLeaderboards();
+    };
+    [pSel, gIn, aIn, mIn, sBtn, sMsg].forEach(function (el) {
+      el.style.margin = "4px 0";
+      logger.appendChild(el);
+    });
+    adminDash.appendChild(logger);
+    fetch("/api/admin/players", { headers: tok() ? { "Authorization": "Bearer " + tok() } : {} })
+      .then(function (r) { return r.ok ? r.json() : []; })
+      .then(function (players) {
+        players.forEach(function (p) {
+          var o = document.createElement("option");
+          o.value = p.id;
+          o.textContent = p.reg_number + " — " + p.full_name;
+          pSel.appendChild(o);
+        });
+      });
+  }
+});
