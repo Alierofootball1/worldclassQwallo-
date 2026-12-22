@@ -460,7 +460,8 @@ async function registerPlayer() {
       try {
     const res = await fetch('/api/admin/players', {
       method: 'POST',
-      headers: { 'Authorization': 'Bearer ' + (localStorage.getItem('authToken') || localStorage.getItem('token') || localStorage.getItem('afa_token') || '') },
+          headers: { 'Authorization': 'Bearer ' + (authToken || localStorage.getItem('wq_token') || '') },
+
       body: fd
     });
     const rawText = await res.text();
