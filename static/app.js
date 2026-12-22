@@ -458,29 +458,28 @@ async function registerPlayer() {
   if (photoFile) fd.append('photo', photoFile);
 
   try {
+      try {
     const res = await fetch('/api/admin/players', {
       method: 'POST',
-      headers: { 'Authorization': 'Bearer ' + authToken },
+      headers: { 'Authorization': 'Bearer ' + (localStorage.getItem('authToken') || localStorage.getItem('token') || localStorage.getItem('afa_token') || '') },
       body: fd
     });
-        const rawText = await res.text();
+    const rawText = await res.text();
     let data = {};
     try { data = JSON.parse(rawText); } catch (_) {}
     if (!res.ok) {
-      msg.innerHTML = `<div class="alert alert-err">${data.detail || rawText.slice(0, 180) || ("HTTP " + res.status)}</div>`;
+      msg.textContent = data.detail || rawText.slice(0, 180) || ('HTTP ' + res.status);
+      msg.className = 'alert alert-err';
       return;
-    }  } catch (err) {
-    msg.innerHTML = `<div class="alert alert-err">Error: ${err && err.message ? err.message : String(err)}</div>`;
-  }
-    msg.innerHTML = `<div class="alert alert-ok">Registered <strong>${data.full_name}</strong> (${data.reg_number}) &bull; Valid until ${data.expiry_date}!</div>`;
-    document.getElementById('p-name').value = '';
-    document.getElementById('p-custom-reg').value = '';
-    loadAdminDashboard();
-    loadInitialData();
-  } catch (e) {
-    msg.innerHTML = '<div class="alert alert-err">Error submitting player registration.</div>';
+    }
+    msg.textContent = 'Player registered: ' + (data.reg_number || 'Saved');
+    msg.className = 'alert alert-ok';
+  } catch (err) {
+    msg.textContent = 'Error: ' + (err && err.message ? err.message : String(err));
+    msg.className = 'alert alert-err';
   }
 }
+
 
 async function createMatch() {
   const msg = document.getElementById('match-msg');
