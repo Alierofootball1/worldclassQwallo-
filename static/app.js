@@ -457,7 +457,6 @@ async function registerPlayer() {
   const photoFile = document.getElementById('p-photo').files[0];
   if (photoFile) fd.append('photo', photoFile);
 
-  try {
       try {
     const res = await fetch('/api/admin/players', {
       method: 'POST',
