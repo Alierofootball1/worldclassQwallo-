@@ -1406,3 +1406,31 @@ document.addEventListener("DOMContentLoaded", function () {
       });
   }
 });
+document.addEventListener("DOMContentLoaded", function () {
+  var ns = "http://" + "www.w3.org/2000/svg";
+  var defs = [
+    [".wq-fb", "#1877F2", "M22 12a10 10 0 1 0-11.56 9.88v-6.99H7.9V12h2.54V9.8c0-2.5 1.49-3.89 3.78-3.89 1.09 0 2.24.2 2.24.2v2.46h-1.26c-1.24 0-1.63.77-1.63 1.56V12h2.78l-.45 2.89h-2.33v6.99A10 10 0 0 0 22 12z"],
+    [".wq-ig", "#E4405F", "M7.8 2h8.4C19.4 2 22 4.6 22 7.8v8.4a5.8 5.8 0 0 1-5.8 5.8H7.8C4.6 22 2 19.4 2 16.2V7.8A5.8 5.8 0 0 1 7.8 2zm-.2 2A3.6 3.6 0 0 0 4 7.6v8.8C4 18.39 5.61 20 7.6 20h8.8a3.6 3.6 0 0 0 3.6-3.6V7.6C20 5.61 18.39 4 16.4 4H7.6zm9.65 1.5a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5zM12 7a5 5 0 1 1 0 10 5 5 0 0 1 0-10zm0 2a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"],
+    [".wq-yt", "#FF0000", "M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.6 12 3.6 12 3.6s-7.5 0-9.4.5A3 3 0 0 0 .5 6.2C0 8.1 0 12 0 12s0 3.9.5 5.8a3 3 0 0 0 2.1 2.1c1.9.5 9.4.5 9.4.5s7.5 0 9.4-.5a3 3 0 0 0 2.1-2.1c.5-1.9.5-5.8.5-5.8s0-3.9-.5-5.8zM9.6 15.6V8.4l6.3 3.6-6.3 3.6z"],
+    [".wq-x",  "#0F172A", "M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"],
+    [".wq-tt", "#0F172A", "M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-5.2 1.74 2.89 2.89 0 0 1 2.31-4.64c.28 0 .54.04.79.1V9.01a6.34 6.34 0 1 0 5.55 6.33V8.69a8.18 8.18 0 0 0 4.78 1.52V6.75a4.85 4.85 0 0 1-1.01-.06z"],
+    [".wq-th", "#0F172A", "M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm3.95 10.95c-.38 2.23-1.93 3.55-4.15 3.55-2.55 0-4.3-1.78-4.3-4.5s1.75-4.5 4.35-4.5c2.12 0 3.62 1.15 4.02 2.97l-1.56.37c-.24-1.15-1.12-1.84-2.46-1.84-1.64 0-2.72 1.14-2.72 3s1.08 3 2.68 3c1.38 0 2.32-.78 2.54-2.08H12v-1.42h4.05c-.02.48-.04.96-.1 1.45z"]
+  ];
+  var st = document.createElement("style");
+  st.textContent = ".wq-soc::before{display:none !important;content:none !important;}";
+  document.head.appendChild(st);
+  defs.forEach(function (d) {
+    document.querySelectorAll(d[0]).forEach(function (el) {
+      el.replaceChildren();
+      var svg = document.createElementNS(ns, "svg");
+      svg.setAttribute("viewBox", "0 0 24 24");
+      svg.setAttribute("width", "22");
+      svg.setAttribute("height", "22");
+      svg.setAttribute("fill", d[1]);
+      var path = document.createElementNS(ns, "path");
+      path.setAttribute("d", d[2]);
+      svg.appendChild(path);
+      el.appendChild(svg);
+    });
+  });
+});
