@@ -479,71 +479,93 @@ def admin_list_players(user: User = Depends(get_current_user), db: Session = Dep
         }
         for p in players
     ]
-
 @app.post("/api/admin/players")
 async def admin_register_player(
-    full_name: str = Form(...),
-    dob: str = Form(...),
-    category: str = Form(...),
-    club_id: int = Form(...),
-    position: str = Form(...),
-    indigene_lga: str = Form("Aliero"),
-    custom_reg_number: Optional[str] = Form(None),
-    photo: Optional[UploadFile] = File(None),
+    request: Request,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    require_roles(user, ["Super Administrator", "Registration Administrator"])
-    if not full_name.strip():
-        raise HTTPException(status_code=400, detail="Player full name is required.")
     try:
-        birth_date = date.fromisoformat(dob)
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Invalid Date of Birth format.")
+        require_roles(user, ["Super Administrator", "Registration Administrator"])
+        form = await request.form()
+        full_name = str(form.get("full_name") or "").strip()
+        club_id_raw = str(form.get("club_id") or "").strip()
+        position = str(form.get("position") or "Midfielder").strip()
+        category = str(form.get("category") or "Senior").strip()
+        dob_clean = str(form.get("date_of_birth") or "").strip()
+        indigene_lga = str(form.get("indigene_lga") or "Aliero").strip()
+        photo = form.get("photo")
 
-    age = calc_age(birth_date)
-    norm_cat = normalize_category(category)
-    if norm_cat == "U17" and age >= 17:
-        raise HTTPException(status_code=400, detail=f"U17 Age Verification Failed: Player is {age} years old. U17 players must be under 17.")
-    if age < 10 or age > 55:
-        raise HTTPException(status_code=400, detail=f"Please check Date of Birth (calculated age: {age} years).")
+        if not full_name:
+            raise HTTPException(status_code=400, detail="Full name is required")
+        if not club_id_raw.isdigit():
+            raise HTTPException(status_code=400, detail="Please select a valid club")
+        club = db.query(Club).filter(Club.id == int(club_id_raw)).first()
+        if not club:
+            raise HTTPException(status_code=404, detail="Selected club not found")
 
-    club = db.query(Club).filter(Club.id == club_id).first()
-    if not club:
-        raise HTTPException(status_code=404, detail="Selected club does not exist.")
+        dob = date.fromisoformat(dob_clean)
+        today = date.today()
+        age = today.year - dob.year - ((today.month, today.day) < (dob.month, dob.day))
+        cat = normalize_category(category)
+        if cat == "U17" and age >= 17:
+            raise HTTPException(status_code=400, detail=f"U17 player must be under 17 (age: {age})")
+        if age < 10 or age > 55:
+            raise HTTPException(status_code=400, detail=f"Player age must be between 10 and 55 (age: {age})")
 
-    reg_no = generate_unique_reg_number(db, club.code, custom_reg_number)
-    saved_photo = await upload_image_asset(photo, "worldclassqwallo/players", reg_no, "uploads/players")
+        count = db.query(Player).count() + 1
+        reg_number = f"AFA-{club.code}-{today.year}-{count:04d}"
+        while db.query(Player).filter(Player.registration_number == reg_number).first():
+            count += 1
+            reg_number = f"AFA-{club.code}-{today.year}-{count:04d}"
 
-    issue_dt = date.today()
-    exp_dt = add_three_years(issue_dt)
-    new_player = Player(
-        registration_number=reg_no,
-        full_name=full_name.strip(),
-        date_of_birth=birth_date,
-        club_id=club.id,
-        position=position.strip(),
-        category=norm_cat,
-        indigene_lga=(indigene_lga or "Aliero").strip(),
-        photo_path=saved_photo,
-        registration_date=issue_dt,
-        expiry_date=exp_dt,
-        status="ACTIVE",
-    )
-    db.add(new_player)
-    db.commit()
-    db.refresh(new_player)
+        saved_photo = None
+        if photo is not None and getattr(photo, "filename", None):
+            saved_photo = await upload_image_asset(
+                photo,
+                "worldclassqwallo/players",
+                reg_number,
+                "uploads/players",
+            )
 
-    db.add(PlayerHistory(
-        player_id=new_player.id,
-        club_name=club.name,
-        position=new_player.position,
-        season_or_period=f"Registered {issue_dt.strftime('%b %Y')}",
-        notes="Initial registration via WorldclassQwallo",
-    ))
-    db.commit()
-    log_audit(db, user.username, "REGISTER_PLAYER", reg_no, f"{new_player.full_name} ({norm_cat}) -> {club.name}")
-    return {"id": new_player.id, "reg_number": new_player.registration_number, "full_name": new_player.full_name, "expiry_date": exp_dt.strftime("%d %b %Y")}
+        player = Player(
+            registration_number=reg_number,
+            full_name=full_name,
+            club_id=club.id,
+            position=position,
+            category=cat,
+            date_of_birth=dob_clean,
+            indigene_lga=indigene_lga,
+            status="ACTIVE",
+            photo_path=saved_photo,
+        )
+        db.add(player)
+        db.commit()
+        db.refresh(player)
+
+        try:
+            db.add(PlayerHistory(
+                player_id=player.id,
+                club_name=club.name,
+                position=player.position,
+                season_or_period=f"Registered {today.strftime('%b %Y')}",
+                notes="Initial registration",
+            ))
+            db.commit()
+        except Exception:
+            db.rollback()
+
+        try:
+            log_audit(db, user.username, "REGISTER_PLAYER", reg_number, f"Registered {player.full_name}")
+        except Exception:
+            db.rollback()
+
+        return {"id": player.id, "reg_number": reg_number, "full_name": player.full_name}
+    except HTTPException:
+        raise
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=f"{type(e).__name__}: {str(e)}")
 
 @app.get("/api/admin/players/{player_id}/card")
 def download_afa_player_card(player_id: int, token: str = Query(...), db: Session = Depends(get_db)):
