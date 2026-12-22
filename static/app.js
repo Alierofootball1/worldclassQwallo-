@@ -469,7 +469,9 @@ async function registerPlayer() {
     if (!res.ok) {
       msg.innerHTML = `<div class="alert alert-err">${data.detail || rawText.slice(0, 180) || ("HTTP " + res.status)}</div>`;
       return;
-    }
+    }  } catch (err) {
+    msg.innerHTML = `<div class="alert alert-err">Error: ${err && err.message ? err.message : String(err)}</div>`;
+  }
     msg.innerHTML = `<div class="alert alert-ok">Registered <strong>${data.full_name}</strong> (${data.reg_number}) &bull; Valid until ${data.expiry_date}!</div>`;
     document.getElementById('p-name').value = '';
     document.getElementById('p-custom-reg').value = '';
