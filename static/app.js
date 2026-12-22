@@ -1188,3 +1188,16 @@ document.addEventListener("DOMContentLoaded", function () {
     });
   }
 });
+document.addEventListener('click', function (e) {
+  var btn = e.target.closest('#menu-btn, #menuBtn, .menu-btn, .hamburger, [data-menu-toggle], [aria-label*="menu" i]');
+  if (!btn) return;
+  var nav = document.querySelector('#nav-menu, #mobile-menu, #drawer, .nav-menu, .mobile-menu, .drawer, header nav');
+  if (!nav) return;
+  nav.classList.toggle('open');
+  nav.classList.toggle('active');
+  if (nav.style.display === 'block' || nav.style.display === 'flex') {
+    nav.style.display = 'none';
+  } else if (getComputedStyle(nav).display === 'none') {
+    nav.style.display = 'block';
+  }
+});
