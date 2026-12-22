@@ -290,3 +290,7 @@ table tbody td {
   border: 2.5px solid var(--wq-gold);
   box-shadow: 0 0 0 3px rgba(229, 169, 60, 0.24), 0 8px 18px rgba(0, 0, 0, 0.5);
 }
+.admin-subnav button.btn-gold ~ button.btn-gold,
+#panel-settings-edit ~ #panel-settings-edit {
+  display: none !important;
+}
