@@ -494,7 +494,21 @@ async def admin_register_player(
         club_id_raw = str(form.get("club_id") or "").strip()
         position = str(form.get("position") or "Midfielder").strip()
         category = str(form.get("category") or "Senior").strip()
-        dob_clean = str(form.get("date_of_birth") or "").strip()
+        dob_clean = str(
+            form.get("date_of_birth")
+            or form.get("dob")
+            or form.get("birth_date")
+            or form.get("birthdate")
+            or ""
+        ).strip()
+        if not dob_clean:
+            raise HTTPException(status_code=400, detail=f"Date of birth missing. Received fields: {list(form.keys())}")
+        if "/" in dob_clean:
+            from datetime import datetime
+            dob = datetime.strptime(dob_clean, "%m/%d/%Y").date()
+            dob_clean = dob.isoformat()
+        else:
+            dob = date.fromisoformat(dob_clean)
         indigene_lga = str(form.get("indigene_lga") or "Aliero").strip()
         photo = form.get("photo")
 
@@ -505,8 +519,6 @@ async def admin_register_player(
         club = db.query(Club).filter(Club.id == int(club_id_raw)).first()
         if not club:
             raise HTTPException(status_code=404, detail="Selected club not found")
-
-        dob = date.fromisoformat(dob_clean)
         today = date.today()
         age = today.year - dob.year - ((today.month, today.day) < (dob.month, dob.day))
         cat = normalize_category(category)
