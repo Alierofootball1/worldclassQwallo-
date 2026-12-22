@@ -1007,9 +1007,9 @@ document.addEventListener("DOMContentLoaded", function () {
 
   dash.appendChild(panel);
 
-  function getAuthHeaders() {
-    var tok = localStorage.getItem("authToken") || localStorage.getItem("token") || localStorage.getItem("afa_token") || (typeof authToken !== "undefined" ? authToken : "");
-    return tok ? { "Authorization": "Bearer " + tok } : {};
+    function getAuthHeaders() {
+    var tok = (typeof authToken !== 'undefined' && authToken) || localStorage.getItem('wq_token') || '';
+    return tok ? { 'Authorization': 'Bearer ' + tok } : {};
   }
 
   function showStatus(text, ok) {
