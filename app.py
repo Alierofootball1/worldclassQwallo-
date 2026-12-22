@@ -836,6 +836,123 @@ async def admin_edit_player(
     db.commit()
     log_audit(db, user.username, "EDIT_PLAYER", p.registration_number, f"Updated {p.full_name} ({p.status})")
     return {"id": p.id, "reg_number": p.registration_number}
+@app.get("/api/public/stats/leaders")
+def get_stat_leaders(db: Session = Depends(get_db)):
+    db.execute(text("""
+        CREATE TABLE IF NOT EXISTS match_player_stats (
+            id SERIAL PRIMARY KEY,
+            player_id INTEGER NOT NULL,
+            goals INTEGER NOT NULL DEFAULT 0,
+            assists INTEGER NOT NULL DEFAULT 0,
+            match_label VARCHAR(120) DEFAULT '',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """))
+    db.commit()
+    rows = db.execute(text("""
+        SELECT p.registration_number, p.full_name, c.name AS club_name,
+               COALESCE(SUM(s.goals), 0) AS goals,
+               COALESCE(SUM(s.assists), 0) AS assists
+        FROM match_player_stats s
+        JOIN players p ON p.id = s.player_id
+        LEFT JOIN clubs c ON c.id = p.club_id
+        GROUP BY p.id, p.registration_number, p.full_name, c.name
+    """)).fetchall()
+    items = [
+        {
+            "reg_number": r[0],
+            "full_name": r[1],
+            "club_name": r[2] or "",
+            "goals": int(r[3]),
+            "assists": int(r[4]),
+        }
+        for r in rows
+    ]
+    top_scorers = sorted([x for x in items if x["goals"] > 0], key=lambda x: (-x["goals"], -x["assists"], x["full_name"]))[:20]
+    top_assists = sorted([x for x in items if x["assists"] > 0], key=lambda x: (-x["assists"], -x["goals"], x["full_name"]))[:20]
+    return {"top_scorers": top_scorers, "top_assists": top_assists}
+
+@app.post("/api/admin/stats")
+async def admin_add_player_stat(
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    require_roles(user, ["Super Administrator", "Registration Administrator", "News/Media Administrator"])
+    db.execute(text("""
+        CREATE TABLE IF NOT EXISTS match_player_stats (
+            id SERIAL PRIMARY KEY,
+            player_id INTEGER NOT NULL,
+            goals INTEGER NOT NULL DEFAULT 0,
+            assists INTEGER NOT NULL DEFAULT 0,
+            match_label VARCHAR(120) DEFAULT '',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """))
+    form = await request.form()
+    player_id = int(form.get("player_id") or 0)
+    goals = max(0, int(form.get("goals") or 0))
+    assists = max(0, int(form.get("assists") or 0))
+    match_label = str(form.get("match_label") or "League Match").strip()[:120]
+    if player_id <= 0 or (goals == 0 and assists == 0):
+        raise HTTPException(status_code=400, detail="Select a player and enter at least 1 goal or assist")
+    db.execute(
+        text("INSERT INTO match_player_stats (player_id, goals, assists, match_label) VALUES (:pid, :g, :a, :ml)"),
+        {"pid": player_id, "g": goals, "a": assists, "ml": match_label},
+    )
+    db.commit()
+    return {"saved": True}
+
+@app.get("/print-id-card/{reg_number}", include_in_schema=False)
+def print_player_id_card(reg_number: str, db: Session = Depends(get_db)):
+    import io, base64, html as html_mod, qrcode
+    from fastapi.responses import HTMLResponse
+    clean_reg = reg_number.strip().upper()
+    p = db.query(Player).filter(Player.registration_number == clean_reg).first()
+    if not p:
+        raise HTTPException(status_code=404, detail="Player not found")
+    club_name = p.club.name if p.club else "Unattached"
+    site = os.getenv("PUBLIC_SITE_URL", "https://onrender.com").rstrip("/")
+    qr = qrcode.QRCode(version=1, box_size=6, border=1)
+    qr.add_data(f"{site}/?verify={clean_reg}")
+    qr.make(fit=True)
+    buf = io.BytesIO()
+    qr.make_image(fill_color="#0B1F3A", back_color="white").convert("RGB").save(buf, format="PNG")
+    qr_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+    photo_src = p.photo_path or "/static/wq_logo.png"
+    if not photo_src.startswith("http") and not photo_src.startswith("/"):
+        photo_src = "/" + photo_src
+    esc = html_mod.escape
+    page = f"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ID Card - {esc(clean_reg)}</title>
+<style>
+body{{font-family:system-ui,sans-serif;background:#eef2f6;display:flex;flex-direction:column;align-items:center;padding:20px;margin:0}}
+.idcard{{width:340px;background:linear-gradient(135deg,#07152B,#0B1F3A 65%,#12362B);color:#fff;border:3px solid #E5A93C;border-radius:14px;padding:14px;box-sizing:border-box}}
+.hdr{{font-size:12px;font-weight:800;letter-spacing:.05em;color:#E5A93C;text-align:center;border-bottom:1px solid rgba(229,169,60,.4);padding-bottom:6px;margin-bottom:10px}}
+.row{{display:flex;gap:10px;align-items:center}}
+.photo{{width:78px;height:94px;object-fit:cover;border-radius:8px;border:2px solid #E5A93C;background:#fff}}
+.meta{{flex:1;font-size:12px;line-height:1.45}}
+.qr{{width:78px;height:78px;background:#fff;padding:3px;border-radius:6px}}
+.btn{{margin-top:14px;background:#E5A93C;color:#0B1F3A;border:none;border-radius:8px;padding:10px 18px;font-weight:800;cursor:pointer}}
+@media print{{body{{background:#fff;padding:0}}.btn{{display:none}}}}
+</style></head><body>
+<div class="idcard">
+  <div class="hdr">WORLDCLASSQWALLO • OFFICIAL PLAYER ID</div>
+  <div class="row">
+    <img class="photo" src="{esc(photo_src)}" alt="Passport">
+    <div class="meta">
+      <div style="font-weight:800;font-size:14px">{esc(p.full_name)}</div>
+      <div>ID: <b>{esc(clean_reg)}</b></div>
+      <div>Club: {esc(club_name)}</div>
+      <div>{esc(p.position)} • {esc(p.category)}</div>
+      <div>Status: {esc(p.status)}</div>
+    </div>
+    <img class="qr" src="data:image/png;base64,{qr_b64}" alt="QR">
+  </div>
+</div>
+<button class="btn" onclick="window.print()">Print / Save PDF</button>
+</body></html>"""
+    return HTMLResponse(content=page)
 
 @app.get("/health", include_in_schema=False)
 def health_check(db: Session = Depends(get_db)):
