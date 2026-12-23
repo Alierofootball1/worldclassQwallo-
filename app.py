@@ -214,19 +214,9 @@ def format_media_url(path_val: Optional[str]) -> Optional[str]:
         return path_val
     return f"/{path_val.lstrip('/')}"
 
-def upload_image_asset(upload_file: Optional[UploadFile], folder: str, public_id: str, local_dir: str) -> Optional[str]:
-    if not upload_file or not upload_file.filename:
-        return None
-    ext = os.path.splitext(upload_file.filename)[1].lower() or ".jpg"
-    if ext not in [".jpg", ".jpeg", ".png", ".webp"]:
-        raise HTTPException(status_code=400, detail="Image must be JPG, PNG, or WEBP.")
-    if os.getenv("CLOUDINARY_URL"):
-        res = cloudinary.uploader.upload(upload_file.file, folder=folder, public_id=public_id, overwrite=True)
-        return res.get("secure_url")
-    dest = f"{local_dir}/{public_id}{ext}"
-    with open(dest, "wb") as f:
-        shutil.copyfileobj(upload_file.file, f)
-    return dest
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"Cloudinary error: {type(e).__name__}: {str(e)}")
+    raise HTTPException(status_code=400, detail="CLOUDINARY_URL is missing or does not start with cloudinary://")
 
 async def upload_image_asset(upload_file: Optional[UploadFile], folder: str, public_id: str, local_dir: str) -> Optional[str]:
     if not upload_file or not upload_file.filename:
@@ -238,19 +228,15 @@ async def upload_image_asset(upload_file: Optional[UploadFile], folder: str, pub
     if not raw_bytes:
         return None
     c_url = (os.getenv("CLOUDINARY_URL") or "").strip()
-    if c_url.startswith("cloudinary://"):
+        if c_url.startswith("cloudinary://"):
         try:
             cloudinary.config(cloudinary_url=c_url, secure=True)
             res = cloudinary.uploader.upload(raw_bytes, folder=folder, public_id=public_id, overwrite=True)
             if res and res.get("secure_url"):
                 return res.get("secure_url")
         except Exception as e:
-            print("Cloudinary fallback:", e)
-    os.makedirs(local_dir, exist_ok=True)
-    dest = f"{local_dir}/{public_id}{ext}"
-    with open(dest, "wb") as f:
-        f.write(raw_bytes)
-    return dest
+            raise HTTPException(status_code=400, detail=f"Cloudinary error: {type(e).__name__}: {str(e)}")
+    raise HTTPException(status_code=400, detail="CLOUDINARY_URL is missing or does not start with cloudinary://")
 
 def seed_initial_data():
     default_pw = os.getenv("SUPERADMIN_PASSWORD", "AFA2026Launch!")
