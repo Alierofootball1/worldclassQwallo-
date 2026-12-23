@@ -953,6 +953,221 @@ body{{font-family:system-ui,sans-serif;background:#eef2f6;display:flex;flex-dire
 <button class="btn" onclick="window.print()">Print / Save PDF</button>
 </body></html>"""
     return HTMLResponse(content=page)
+def ensure_applications_table(db: Session):
+    db.execute(text("""
+        CREATE TABLE IF NOT EXISTS registration_applications (
+            id SERIAL PRIMARY KEY,
+            app_type VARCHAR(16) NOT NULL,
+            payload_json TEXT NOT NULL,
+            asset_url TEXT,
+            receipt_url TEXT,
+            status VARCHAR(16) NOT NULL DEFAULT 'PENDING',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """))
+    db.commit()
+
+def validate_club_png(raw_bytes: bytes):
+    if not raw_bytes or raw_bytes[:8] != b"\x89PNG\r\n\x1a\n":
+        raise HTTPException(status_code=400, detail="Club logo must be a valid PNG file (.png).")
+
+def validate_white_passport(raw_bytes: bytes):
+    import io
+    try:
+        from PIL import Image
+    except ImportError:
+        raise HTTPException(status_code=500, detail="Pillow is required in requirements.txt for passport background checks.")
+    try:
+        img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
+    except Exception:
+        raise HTTPException(status_code=400, detail="Passport must be a valid image file.")
+    w, h = img.size
+    if w < 40 or h < 40:
+        raise HTTPException(status_code=400, detail="Passport image is too small.")
+    border_pixels = []
+    step_x = max(1, w // 30)
+    step_y = max(1, h // 30)
+    top_band = max(2, int(h * 0.12))
+    side_band = max(2, int(w * 0.12))
+    for x in range(0, w, step_x):
+        for y in range(0, top_band, max(1, top_band // 4)):
+            border_pixels.append(img.getpixel((x, y)))
+    for y in range(0, int(h * 0.65), step_y):
+        for x in list(range(0, side_band, max(1, side_band // 3))) + list(range(w - side_band, w, max(1, side_band // 3))):
+            border_pixels.append(img.getpixel((x, y)))
+    white_count = sum(1 for (r, g, b) in border_pixels if r >= 220 and g >= 220 and b >= 220 and max(r, g, b) - min(r, g, b) <= 25)
+    if not border_pixels or (white_count / len(border_pixels)) < 0.72:
+        raise HTTPException(status_code=400, detail="Passport photo must have a plain white background.")
+
+@app.post("/api/public/apply")
+async def submit_paid_application(
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    import json, uuid
+    ensure_applications_table(db)
+    form = await request.form()
+    app_type = str(form.get("app_type") or "").strip().lower()
+    if app_type not in ("club", "player"):
+        raise HTTPException(status_code=400, detail="Application type must be club or player.")
+    receipt = form.get("receipt")
+    if receipt is None or not getattr(receipt, "filename", None):
+        raise HTTPException(status_code=400, detail="Please upload evidence of payment.")
+    asset = form.get("asset")
+    if asset is None or not getattr(asset, "filename", None):
+        raise HTTPException(status_code=400, detail="Club logo (.png) or player passport photo is required.")
+
+    asset_bytes = await asset.read()
+    await asset.seek(0)
+    if app_type == "club":
+        fname = (asset.filename or "").lower()
+        if not fname.endswith(".png"):
+            raise HTTPException(status_code=400, detail="Club logo must end in .png.")
+        validate_club_png(asset_bytes)
+    else:
+        validate_white_passport(asset_bytes)
+
+    tag = uuid.uuid4().hex[:10].upper()
+    receipt_url = await upload_image_asset(receipt, "worldclassqwallo/receipts", f"RCP-{tag}", "uploads/receipts")
+    folder = "worldclassqwallo/clubs" if app_type == "club" else "worldclassqwallo/players"
+    local_dir = "uploads/clubs" if app_type == "club" else "uploads/players"
+    asset_url = await upload_image_asset(asset, folder, f"APP-{tag}", local_dir)
+    fee_ngn = 2000 if app_type == "club" else 1000
+    payload = {
+        "name": str(form.get("name") or "").strip(),
+        "code": str(form.get("code") or "").strip().upper()[:5],
+        "category_scope": str(form.get("category_scope") or "Both").strip(),
+        "founded_year": str(form.get("founded_year") or "Unverified").strip(),
+        "club_code": str(form.get("club_code") or "").strip().upper(),
+        "position": str(form.get("position") or "Midfielder").strip(),
+        "category": str(form.get("category") or "Senior").strip(),
+        "date_of_birth": str(form.get("date_of_birth") or "").strip(),
+        "indigene_lga": str(form.get("indigene_lga") or "Aliero").strip(),
+        "phone": str(form.get("phone") or "").strip(),
+        "payment_ref": str(form.get("payment_ref") or "").strip(),
+        "fee_ngn": fee_ngn,
+    }
+    if not payload["name"]:
+        raise HTTPException(status_code=400, detail="Name is required.")
+    db.execute(
+        text("""
+            INSERT INTO registration_applications (app_type, payload_json, asset_url, receipt_url, status)
+            VALUES (:t, :p, :a, :r, 'PENDING')
+        """),
+        {"t": app_type, "p": json.dumps(payload), "a": asset_url, "r": receipt_url},
+    )
+    db.commit()
+    return {"reference": f"APP-{tag}", "fee_ngn": fee_ngn, "status": "PENDING"}
+
+@app.get("/api/admin/applications")
+def list_pending_applications(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    import json
+    require_roles(user, ["Super Administrator", "Registration Administrator"])
+    ensure_applications_table(db)
+    rows = db.execute(text("""
+        SELECT id, app_type, payload_json, asset_url, receipt_url, status, created_at
+        FROM registration_applications
+        WHERE status = 'PENDING'
+        ORDER BY id DESC
+    """)).fetchall()
+    return [
+        {
+            "id": r[0],
+            "app_type": r[1],
+            "data": json.loads(r[2] or "{}"),
+            "asset_url": r[3],
+            "receipt_url": r[4],
+            "status": r[5],
+            "created_at": str(r[6]),
+        }
+        for r in rows
+    ]
+
+@app.post("/api/admin/applications/{app_id}/approve")
+def approve_application(
+    app_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    import json
+    from datetime import datetime
+    require_roles(user, ["Super Administrator", "Registration Administrator"])
+    ensure_applications_table(db)
+    row = db.execute(
+        text("SELECT app_type, payload_json, asset_url, status FROM registration_applications WHERE id = :i"),
+        {"i": app_id},
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Application not found.")
+    if row[3] != "PENDING":
+        raise HTTPException(status_code=400, detail="Application already processed.")
+    app_type, raw_json, asset_url, _ = row
+    d = json.loads(raw_json or "{}")
+    today = date.today()
+    if app_type == "club":
+        code = (d.get("code") or d.get("name", "CLB")[:3]).upper()[:5]
+        existing = db.query(Club).filter(Club.code == code).first()
+        if existing:
+            raise HTTPException(status_code=400, detail=f"Club code '{code}' already exists.")
+        club = Club(
+            name=d["name"],
+            code=code,
+            category_scope=d.get("category_scope") or "Both",
+            founded_year=d.get("founded_year") or "Unverified",
+            history="",
+            achievements="",
+            logo_path=asset_url,
+        )
+        db.add(club)
+        db.commit()
+        db.refresh(club)
+        created_ref = club.code
+        direct_route = f"/?club={club.code}"
+    else:
+        club = db.query(Club).filter(Club.code == (d.get("club_code") or "").upper()).first()
+        if not club:
+            raise HTTPException(status_code=400, detail=f"Club code '{d.get('club_code')}' not found — approve the club first.")
+        dob_clean = (d.get("date_of_birth") or "").strip()
+        if "/" in dob_clean:
+            dob = datetime.strptime(dob_clean, "%m/%d/%Y").date()
+            dob_clean = dob.isoformat()
+        else:
+            dob = date.fromisoformat(dob_clean)
+        age = today.year - dob.year - ((today.month, today.day) < (dob.month, dob.day))
+        cat = normalize_category(d.get("category") or "Senior")
+        if cat == "U17" and age >= 17:
+            raise HTTPException(status_code=400, detail=f"U17 player must be under 17 (age {age}).")
+        if age < 10 or age > 55:
+            raise HTTPException(status_code=400, detail=f"Player age must be 10-55 (age {age}).")
+        count = db.query(Player).count() + 1
+        reg_number = f"AFA-{club.code}-{today.year}-{count:04d}"
+        while db.query(Player).filter(Player.registration_number == reg_number).first():
+            count += 1
+            reg_number = f"AFA-{club.code}-{today.year}-{count:04d}"
+        player = Player(
+            registration_number=reg_number,
+            full_name=d["name"],
+            club_id=club.id,
+            position=d.get("position") or "Midfielder",
+            category=cat,
+            date_of_birth=dob_clean,
+            indigene_lga=d.get("indigene_lga") or "Aliero",
+            registration_date=today,
+            expiry_date=date(today.year + 1, today.month, min(today.day, 28)),
+            status="ACTIVE",
+            photo_path=asset_url,
+        )
+        db.add(player)
+        db.commit()
+        db.refresh(player)
+        created_ref = reg_number
+        direct_route = f"/print-id-card/{reg_number}"
+    db.execute(text("UPDATE registration_applications SET status = 'APPROVED' WHERE id = :i"), {"i": app_id})
+    db.commit()
+    return {"approved": True, "created_ref": created_ref, "direct_route": direct_route}
 
 @app.get("/health", include_in_schema=False)
 def health_check(db: Session = Depends(get_db)):
