@@ -1241,18 +1241,25 @@ document.addEventListener("DOMContentLoaded", function () {
     }
   }
 
-  var navMenu = document.querySelector("#nav-menu, #mobile-menu, #drawer, .nav-menu, .mobile-menu, .drawer, header nav");
-  if (navMenu && !document.getElementById("wq-menu-print-ids")) {
-    var printMenuBtn = document.createElement("button");
-    printMenuBtn.id = "wq-menu-print-ids";
-    printMenuBtn.type = "button";
-    printMenuBtn.className = "btn btn-sm btn-gold";
-    printMenuBtn.style.margin = "6px";
-    printMenuBtn.textContent = "Print Player ID Cards (QR)";
-    printMenuBtn.onclick = openPrintIdModal;
-    navMenu.appendChild(printMenuBtn);
-  }
+    if (!document.getElementById("wq-menu-register")) {
+    var allMenuEls = Array.from(document.querySelectorAll("header button, header a, nav button, nav a"));
+    var adminItem = allMenuEls.find(function (el) {
+      return (el.textContent || "").trim().toLowerCase() === "admin";
+    });
+    if (adminItem && adminItem.parentNode) {
+      var regBtn = document.createElement(adminItem.tagName.toLowerCase());
+      regBtn.id = "wq-menu-register";
+      if (regBtn.tagName === "BUTTON") regBtn.type = "button";
+      regBtn.className = adminItem.className;
+      regBtn.textContent = "Register";
+      regBtn.onclick = function (e) {
+        e.preventDefault();
+        openRegisterPage("player");
+      };
+      adminItem.parentNode.insertBefore(regBtn, adminItem);
+    }
 
+  }
   async function openPrintIdModal() {
     var old = document.getElementById("wq-id-modal");
     if (old) old.remove();
