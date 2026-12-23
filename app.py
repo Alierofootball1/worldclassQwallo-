@@ -219,6 +219,7 @@ def format_media_url(path_val: Optional[str]) -> Optional[str]:
     raise HTTPException(status_code=400, detail="CLOUDINARY_URL is missing or does not start with cloudinary://")
 
 async def upload_image_asset(upload_file: Optional[UploadFile], folder: str, public_id: str, local_dir: str) -> Optional[str]:
+async def upload_image_asset(upload_file: Optional[UploadFile], folder: str, public_id: str, local_dir: str) -> Optional[str]:
     if not upload_file or not upload_file.filename:
         return None
     ext = os.path.splitext(upload_file.filename)[1].lower() or ".jpg"
@@ -228,7 +229,7 @@ async def upload_image_asset(upload_file: Optional[UploadFile], folder: str, pub
     if not raw_bytes:
         return None
     c_url = (os.getenv("CLOUDINARY_URL") or "").strip()
-        if c_url.startswith("cloudinary://"):
+    if c_url.startswith("cloudinary://"):
         try:
             cloudinary.config(cloudinary_url=c_url, secure=True)
             res = cloudinary.uploader.upload(raw_bytes, folder=folder, public_id=public_id, overwrite=True)
@@ -237,6 +238,7 @@ async def upload_image_asset(upload_file: Optional[UploadFile], folder: str, pub
         except Exception as e:
             raise HTTPException(status_code=400, detail=f"Cloudinary error: {type(e).__name__}: {str(e)}")
     raise HTTPException(status_code=400, detail="CLOUDINARY_URL is missing or does not start with cloudinary://")
+
 
 def seed_initial_data():
     default_pw = os.getenv("SUPERADMIN_PASSWORD", "AFA2026Launch!")
