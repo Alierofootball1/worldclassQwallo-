@@ -214,10 +214,6 @@ def format_media_url(path_val: Optional[str]) -> Optional[str]:
         return path_val
     return f"/{path_val.lstrip('/')}"
 
-        except Exception as e:
-            raise HTTPException(status_code=400, detail=f"Cloudinary error: {type(e).__name__}: {str(e)}")
-    raise HTTPException(status_code=400, detail="CLOUDINARY_URL is missing or does not start with cloudinary://")
-
 async def upload_image_asset(upload_file: Optional[UploadFile], folder: str, public_id: str, local_dir: str) -> Optional[str]:
     if not upload_file or not upload_file.filename:
         return None
