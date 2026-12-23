@@ -1880,3 +1880,20 @@ document.addEventListener("DOMContentLoaded", function () {
     };
   }
 });
+document.addEventListener("DOMContentLoaded", function () {
+  function syncAdminSettingsVisibility() {
+    var btn = document.getElementById("wq-quick-settings-btn");
+    var modal = document.getElementById("wq-quick-settings-modal");
+    var tok = (typeof authToken !== "undefined" && authToken) || localStorage.getItem("wq_token") || "";
+    var isSignedIn = Boolean(String(tok).trim());
+    if (btn) btn.style.display = isSignedIn ? "inline-block" : "none";
+    if (!isSignedIn && modal) modal.style.display = "none";
+  }
+
+  syncAdminSettingsVisibility();
+  setInterval(syncAdminSettingsVisibility, 800);
+  window.addEventListener("storage", syncAdminSettingsVisibility);
+  document.addEventListener("click", function () {
+    setTimeout(syncAdminSettingsVisibility, 300);
+  });
+});
