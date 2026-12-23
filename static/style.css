@@ -294,3 +294,24 @@ table tbody td {
 #panel-settings-edit ~ #panel-settings-edit {
   display: none !important;
 }
+#tab-home.active {
+  position: relative;
+  overflow: hidden;
+  min-height: 58vh;
+  background: url('/static/wq_logo.png') center center / 190px 190px no-repeat !important;
+  isolation: isolate;
+}
+
+#tab-home.active::before {
+  content: "";
+  position: absolute;
+  inset: -16px;
+  background-image: var(--wq-home-players-bg, url('/static/hero_players.jpg'));
+  background-size: cover;
+  background-position: center;
+  filter: blur(8px) saturate(1.1);
+  opacity: 0.35;
+  transform: scale(1.06);
+  z-index: -1;
+  pointer-events: none;
+}
