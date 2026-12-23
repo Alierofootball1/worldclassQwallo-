@@ -1252,10 +1252,22 @@ document.addEventListener("DOMContentLoaded", function () {
       if (regBtn.tagName === "BUTTON") regBtn.type = "button";
       regBtn.className = adminItem.className;
       regBtn.textContent = "Register";
-      regBtn.onclick = function (e) {
+    
+              regBtn.onclick = function (e) {
         e.preventDefault();
-        openRegisterPage("player");
+        document.querySelectorAll(".tab-content, section.active").forEach(function (sec) {
+          if (sec.id !== "wq-register-page") sec.classList.remove("active");
+        });
+        document.querySelectorAll("#nav-menu, #mobile-menu, #drawer, .nav-menu, .mobile-menu, .drawer, header nav").forEach(function (nav) {
+          nav.classList.remove("open", "active");
+        });
+        var regPage = document.getElementById("wq-register-page");
+        if (regPage) {
+          regPage.style.display = "block";
+          regPage.scrollIntoView({ behavior: "smooth" });
+        }
       };
+
       adminItem.parentNode.insertBefore(regBtn, adminItem);
     }
 
