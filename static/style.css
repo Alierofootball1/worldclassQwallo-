@@ -315,3 +315,32 @@ table tbody td {
   z-index: -1;
   pointer-events: none;
 }
+body {
+  position: relative;
+  min-height: 100vh;
+  background: transparent !important;
+  isolation: isolate;
+}
+
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  background-image: var(--wq-home-players-bg, url('/static/hero_players.jpg'));
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  filter: none;
+  opacity: 0.28;
+  z-index: -1;
+  pointer-events: none;
+}
+
+#tab-home.active {
+  background: url('/static/wq_logo.png') center center / 190px 190px no-repeat !important;
+}
+
+#tab-home.active::before {
+  content: none !important;
+  display: none !important;
+}
