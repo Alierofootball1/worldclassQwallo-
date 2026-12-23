@@ -1662,3 +1662,202 @@ document.addEventListener("DOMContentLoaded", function () {
     }
   }
 });
+document.addEventListener("DOMContentLoaded", function () {
+  var params = new URLSearchParams(window.location.search);
+  var tok = function () {
+    return (typeof authToken !== "undefined" && authToken) || localStorage.getItem("wq_token") || "";
+  };
+
+  function addRow(parent, labelText, el) {
+    var w = document.createElement("div");
+    w.style.marginBottom = "8px";
+    var l = document.createElement("label");
+    l.textContent = labelText;
+    l.style.cssText = "display:block;font-size:12px;font-weight:700;margin-bottom:3px;";
+    el.style.cssText = "width:100%;padding:8px;box-sizing:border-box;";
+    w.appendChild(l);
+    w.appendChild(el);
+    parent.appendChild(w);
+  }
+
+  if (params.get("apply") === "1" && !document.getElementById("wq-apply-modal")) {
+    var wrap = document.createElement("div");
+    wrap.id = "wq-apply-modal";
+    wrap.style.cssText = "position:fixed;inset:0;z-index:2400;background:rgba(7,21,43,.86);padding:14px;overflow:auto;";
+    var card = document.createElement("div");
+    card.className = "card";
+    card.style.cssText = "max-width:460px;margin:14px auto;background:#fff;padding:16px;border-radius:14px;";
+    wrap.appendChild(card);
+    document.body.appendChild(wrap);
+
+    var h = document.createElement("h3");
+    h.textContent = "Official Club & Player Registration";
+    card.appendChild(h);
+
+    var typeSel = document.createElement("select");
+    [["player", "Player Registration"], ["club", "Club Registration"]].forEach(function (pair) {
+      var o = document.createElement("option");
+      o.value = pair[0];
+      o.textContent = pair[1];
+      typeSel.appendChild(o);
+    });
+    if (params.get("type") === "club") typeSel.value = "club";
+    addRow(card, "Registration Type", typeSel);
+
+    var fields = document.createElement("div");
+    card.appendChild(fields);
+    var status = document.createElement("div");
+    status.style.marginTop = "8px";
+    card.appendChild(status);
+
+    function drawForm() {
+      fields.replaceChildren();
+      var isClub = typeSel.value === "club";
+      var nameIn = document.createElement("input");
+      var codeIn = document.createElement("input");
+      var scopeIn = document.createElement("input"); scopeIn.value = "Both";
+      var yearIn = document.createElement("input"); yearIn.value = "2020";
+      var clubCodeIn = document.createElement("input");
+      var posIn = document.createElement("input"); posIn.value = "Midfielder";
+      var catIn = document.createElement("input"); catIn.value = "Senior";
+      var dobIn = document.createElement("input"); dobIn.type = "date";
+      var lgaIn = document.createElement("input"); lgaIn.value = "Aliero";
+      var phoneIn = document.createElement("input");
+      var refIn = document.createElement("input");
+      var assetIn = document.createElement("input"); assetIn.type = "file"; assetIn.accept = "image/*";
+      var receiptIn = document.createElement("input"); receiptIn.type = "file"; receiptIn.accept = "image/*";
+
+      addRow(fields, isClub ? "Club Name" : "Player Full Name", nameIn);
+      if (isClub) {
+        addRow(fields, "Short Club Code (2-5 Letters, e.g. 11S)", codeIn);
+        addRow(fields, "Category Scope (Senior / U17 / Both)", scopeIn);
+        addRow(fields, "Year Founded", yearIn);
+      } else {
+        addRow(fields, "Club Code (e.g. 11S)", clubCodeIn);
+        addRow(fields, "Position (Goalkeeper / Defender / Midfielder / Forward)", posIn);
+        addRow(fields, "Category (Senior / U17)", catIn);
+        addRow(fields, "Date of Birth", dobIn);
+        addRow(fields, "Indigene LGA", lgaIn);
+      }
+      addRow(fields, "WhatsApp / Phone Number", phoneIn);
+      addRow(fields, "Transfer Sender Name / Reference", refIn);
+      addRow(fields, isClub ? "Club Logo Image" : "Player Passport Photo", assetIn);
+      addRow(fields, "Evidence of Payment (Receipt Screenshot)", receiptIn);
+
+      var sub = document.createElement("button");
+      sub.type = "button";
+      sub.className = "btn btn-gold";
+      sub.style.width = "100%";
+      sub.textContent = "Submit Details & Payment Proof";
+      sub.onclick = async function () {
+        var fd = new FormData();
+        fd.append("app_type", typeSel.value);
+        fd.append("name", nameIn.value);
+        fd.append("code", codeIn.value);
+        fd.append("category_scope", scopeIn.value);
+        fd.append("founded_year", yearIn.value);
+        fd.append("club_code", clubCodeIn.value);
+        fd.append("position", posIn.value);
+        fd.append("category", catIn.value);
+        fd.append("date_of_birth", dobIn.value);
+        fd.append("indigene_lga", lgaIn.value);
+        fd.append("phone", phoneIn.value);
+        fd.append("payment_ref", refIn.value);
+        if (assetIn.files && assetIn.files[0]) fd.append("asset", assetIn.files[0]);
+        if (receiptIn.files && receiptIn.files[0]) fd.append("receipt", receiptIn.files[0]);
+        var res = await fetch("/api/public/apply", { method: "POST", body: fd });
+        var d = await res.json().catch(function () { return {}; });
+        status.className = res.ok ? "alert alert-ok" : "alert alert-err";
+        status.textContent = res.ok
+          ? "Submitted! Reference: " + d.reference + ". Admin will verify payment and approve."
+          : (d.detail || "Could not submit application.");
+      };
+      fields.appendChild(sub);
+    }
+
+    typeSel.onchange = drawForm;
+    drawForm();
+  }
+
+  var dash = document.getElementById("admin-dashboard");
+  if (dash && !document.getElementById("wq-pending-apps-card")) {
+    var box = document.createElement("div");
+    box.id = "wq-pending-apps-card";
+    box.className = "card";
+    box.style.marginTop = "12px";
+    var title = document.createElement("h4");
+    title.textContent = "Pending Paid Registrations";
+    box.appendChild(title);
+    var refreshBtn = document.createElement("button");
+    refreshBtn.type = "button";
+    refreshBtn.className = "btn btn-sm btn-gold";
+    refreshBtn.textContent = "Load Pending Receipts";
+    box.appendChild(refreshBtn);
+    var list = document.createElement("div");
+    list.style.marginTop = "8px";
+    box.appendChild(list);
+    dash.appendChild(box);
+
+    refreshBtn.onclick = async function () {
+      var res = await fetch("/api/admin/applications", {
+        headers: tok() ? { "Authorization": "Bearer " + tok() } : {}
+      });
+      var items = res.ok ? await res.json() : [];
+      list.replaceChildren();
+      if (!items.length) {
+        list.textContent = res.ok ? "No pending paid submissions." : "Sign in as Admin first.";
+        return;
+      }
+      items.forEach(function (it) {
+        var row = document.createElement("div");
+        row.className = "match-card";
+        row.style.cssText = "padding:8px;margin-bottom:8px;";
+        var info = document.createElement("div");
+        info.textContent = "[" + it.app_type.toUpperCase() + "] " + (it.data.name || "") +
+          (it.data.club_code ? " (" + it.data.club_code + ")" : "") +
+          " | Ref: " + (it.data.payment_ref || "-") +
+          " | Tel: " + (it.data.phone || "-");
+        row.appendChild(info);
+
+        var actions = document.createElement("div");
+        actions.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;";
+        if (it.receipt_url) {
+          var rl = document.createElement("a");
+          rl.href = it.receipt_url.indexOf("http") === 0 || it.receipt_url.charAt(0) === "/" ? it.receipt_url : "/" + it.receipt_url;
+          rl.target = "_blank";
+          rl.className = "btn btn-sm";
+          rl.textContent = "View Receipt";
+          actions.appendChild(rl);
+        }
+        var okBtn = document.createElement("button");
+        okBtn.type = "button";
+        okBtn.className = "btn btn-sm btn-gold";
+        okBtn.textContent = "Approve & Publish";
+        okBtn.onclick = async function () {
+          var r = await fetch("/api/admin/applications/" + it.id + "/approve", {
+            method: "POST",
+            headers: tok() ? { "Authorization": "Bearer " + tok() } : {}
+          });
+          var d = await r.json().catch(function () { return {}; });
+          info.textContent = r.ok ? "Approved! Created ID: " + d.created_ref : (d.detail || "Approval failed.");
+          if (r.ok) actions.replaceChildren();
+        };
+        var noBtn = document.createElement("button");
+        noBtn.type = "button";
+        noBtn.className = "btn btn-sm";
+        noBtn.textContent = "Reject";
+        noBtn.onclick = async function () {
+          await fetch("/api/admin/applications/" + it.id + "/reject", {
+            method: "POST",
+            headers: tok() ? { "Authorization": "Bearer " + tok() } : {}
+          });
+          row.remove();
+        };
+        actions.appendChild(okBtn);
+        actions.appendChild(noBtn);
+        row.appendChild(actions);
+        list.appendChild(row);
+      });
+    };
+  }
+});
