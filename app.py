@@ -219,21 +219,29 @@ async def upload_image_asset(upload_file: Optional[UploadFile], folder: str, pub
         return None
     ext = os.path.splitext(upload_file.filename)[1].lower() or ".jpg"
     if ext not in [".jpg", ".jpeg", ".png", ".webp"]:
-        ext = ".jpg"
+        ext = ".jpg"    
     raw_bytes = await upload_file.read()
     if not raw_bytes:
         return None
-    c_url = (os.getenv("CLOUDINARY_URL") or "").strip()
+    c_url = (os.getenv("CLOUDINARY_URL") or "").replace("\n", "").replace("\r", "").strip()
+    if c_url.startswith("CLOUDINARY_URL="):
+        c_url = c_url.split("=", 1)[1].strip()
     if c_url.startswith("cloudinary://"):
         try:
-            cloudinary.config(cloudinary_url=c_url, secure=True)
+            creds, cloud_name = c_url[len("cloudinary://"):].rsplit("@", 1)
+            api_key, api_secret = creds.split(":", 1)
+            cloudinary.config(
+                cloud_name=cloud_name.strip(),
+                api_key=api_key.strip(),
+                api_secret=api_secret.strip(),
+                secure=True,
+            )
             res = cloudinary.uploader.upload(raw_bytes, folder=folder, public_id=public_id, overwrite=True)
             if res and res.get("secure_url"):
                 return res.get("secure_url")
         except Exception as e:
             raise HTTPException(status_code=400, detail=f"Cloudinary error: {type(e).__name__}: {str(e)}")
     raise HTTPException(status_code=400, detail="CLOUDINARY_URL is missing or does not start with cloudinary://")
-
 
 def seed_initial_data():
     default_pw = os.getenv("SUPERADMIN_PASSWORD", "AFA2026Launch!")
