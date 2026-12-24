@@ -1964,3 +1964,11 @@ document.addEventListener("DOMContentLoaded", function () {
     fixBtn.insertAdjacentElement("afterend", statsBtn);
   }
 });
+document.addEventListener("DOMContentLoaded", function () {
+  document.querySelectorAll("header p, header span, header small, header div, h2, h3, h4, p").forEach(function (el) {
+    if (el.children.length > 0) return;
+    if (/kebbi state football/i.test(el.textContent || "")) {
+      el.style.display = "none";
+    }
+  });
+});
