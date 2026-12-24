@@ -1343,7 +1343,7 @@ document.addEventListener("DOMContentLoaded", function () {
     var data = await r.json();
     statsCard.replaceChildren();
     var title = document.createElement("h3");
-    title.textContent = "Auto-Updating Season Stats";
+    title.textContent = "Player Stats";
     statsCard.appendChild(title);
 
     [
@@ -1896,4 +1896,71 @@ document.addEventListener("DOMContentLoaded", function () {
   document.addEventListener("click", function () {
     setTimeout(syncAdminSettingsVisibility, 300);
   });
+});
+document.addEventListener("DOMContentLoaded", function () {
+  var statsCard = document.getElementById("wq-auto-stats-card");
+  if (statsCard) {
+    statsCard.style.display = "none";
+  }
+
+  var bnav = document.querySelector(".wq-bottom-nav");
+  if (!bnav) return;
+
+  var fixBtn = Array.from(bnav.querySelectorAll(".wq-bnav-btn")).find(function (b) {
+    return b.id !== "wq-livescores-btn" && /fixtures|table|standings/i.test(b.textContent || "");
+  });
+  if (!fixBtn) return;
+
+  var fixTextNode = Array.from(fixBtn.childNodes).find(function (n) {
+    return n.nodeType === 3 && (n.textContent || "").trim().length > 0;
+  });
+  var fixSpan = fixBtn.querySelector("span:not(.wq-bnav-ico)");
+  if (fixSpan) {
+    fixSpan.textContent = "Standings and tables";
+  } else if (fixTextNode) {
+    fixTextNode.textContent = "Standings and tables";
+  }
+
+  fixBtn.addEventListener("click", function () {
+    if (statsCard) statsCard.style.display = "none";
+  });
+
+  if (!document.getElementById("wq-players-stats-nav-btn")) {
+    var statsBtn = document.createElement("button");
+    statsBtn.id = "wq-players-stats-nav-btn";
+    statsBtn.type = "button";
+    statsBtn.className = "wq-bnav-btn";
+
+    var ns = "http://" + "www.w3.org/2000/svg";
+    var ico = document.createElementNS(ns, "svg");
+    ico.setAttribute("viewBox", "0 0 24 24");
+    ico.setAttribute("width", "20");
+    ico.setAttribute("height", "20");
+    ico.setAttribute("fill", "currentColor");
+    ico.style.display = "block";
+    var path = document.createElementNS(ns, "path");
+    path.setAttribute("d", "M5 9.2h3V19H5V9.2zM10.6 5h2.8v14h-2.8V5zm5.6 8H19v6h-2.8v-6z");
+    ico.appendChild(path);
+
+    var lbl = document.createElement("span");
+    lbl.textContent = "Players stats";
+
+    statsBtn.appendChild(ico);
+    statsBtn.appendChild(lbl);
+    statsBtn.onclick = function () {
+      bnav.querySelectorAll(".wq-bnav-btn").forEach(function (b) {
+        b.classList.remove("active");
+      });
+      statsBtn.classList.add("active");
+      document.querySelectorAll(".tab-content, section.active").forEach(function (sec) {
+        sec.classList.remove("active");
+      });
+      if (statsCard) {
+        statsCard.style.display = "block";
+        statsCard.scrollIntoView({ behavior: "smooth" });
+      }
+    };
+
+    fixBtn.insertAdjacentElement("afterend", statsBtn);
+  }
 });
