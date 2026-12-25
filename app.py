@@ -913,6 +913,13 @@ def print_player_id_card(reg_number: str, db: Session = Depends(get_db)):
     photo_src = p.photo_path or "/static/wq_logo.png"
     if not photo_src.startswith("http") and not photo_src.startswith("/"):
         photo_src = "/" + photo_src
+            db.execute(text("ALTER TABLE players ADD COLUMN IF NOT EXISTS contract_expiration VARCHAR(40) DEFAULT ''"))
+    db.commit()
+    ce_row = db.execute(
+        text("SELECT contract_expiration FROM players WHERE id = :pid"),
+        {"pid": p.id},
+    ).fetchone()
+    contract_exp = (ce_row[0] if ce_row and ce_row[0] else "").strip() or "Unset"
     esc = html_mod.escape
     page = f"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ID Card - {esc(clean_reg)}</title>
