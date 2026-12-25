@@ -1371,6 +1371,85 @@ async def admin_save_match(
         )
     db.commit()
     return {"saved": True}
+def ensure_news_table(db: Session):
+    db.execute(text("""
+        CREATE TABLE IF NOT EXISTS wq_news (
+            id SERIAL PRIMARY KEY,
+            title VARCHAR(200) NOT NULL,
+            body TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """))
+    db.commit()
+
+@app.get("/api/public/hub-news")
+def get_hub_news(db: Session = Depends(get_db)):
+    ensure_news_table(db)
+    rows = db.execute(text("SELECT id, title, body, created_at FROM wq_news ORDER BY id DESC")).fetchall()
+    return [{"id": r[0], "title": r[1], "body": r[2], "created_at": str(r[3])} for r in rows]
+
+@app.post("/api/admin/hub-news")
+async def save_hub_news(
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    require_roles(user, ["Super Administrator", "News/Media Administrator"])
+    ensure_news_table(db)
+    form = await request.form()
+    nid = str(form.get("id") or "").strip()
+    title = str(form.get("title") or "").strip()
+    body = str(form.get("body") or "").strip()
+    if not title or not body:
+        raise HTTPException(status_code=400, detail="Title and story are required.")
+    if nid.isdigit():
+        db.execute(text("UPDATE wq_news SET title = :t, body = :b WHERE id = :i"), {"t": title, "b": body, "i": int(nid)})
+    else:
+        db.execute(text("INSERT INTO wq_news (title, body) VALUES (:t, :b)"), {"t": title, "b": body})
+    db.commit()
+    return {"saved": True}
+
+@app.delete("/api/admin/hub-news/{nid}")
+def delete_hub_news(
+    nid: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    require_roles(user, ["Super Administrator", "News/Media Administrator"])
+    ensure_news_table(db)
+    db.execute(text("DELETE FROM wq_news WHERE id = :i"), {"i": nid})
+    db.commit()
+    return {"deleted": True}
+
+@app.post("/api/admin/matchcenter/competition")
+async def save_competition(
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    require_roles(user, ["Super Administrator", "Registration Administrator"])
+    ensure_matchcenter_tables(db)
+    form = await request.form()
+    cid = str(form.get("id") or "").strip()
+    name = str(form.get("name") or "").strip()
+    fmt = str(form.get("format") or "group").strip().lower()
+    town = str(form.get("town") or "Aliero").strip()
+    if fmt not in ("group", "league"):
+        fmt = "group"
+    if not name:
+        raise HTTPException(status_code=400, detail="Competition name is required.")
+    if cid.isdigit():
+        db.execute(
+            text("UPDATE wq_competitions SET name = :n, format = :f, town = :t WHERE id = :i"),
+            {"n": name, "f": fmt, "t": town, "i": int(cid)},
+        )
+    else:
+        db.execute(
+            text("INSERT INTO wq_competitions (name, format, town) VALUES (:n, :f, :t)"),
+            {"n": name, "f": fmt, "t": town},
+        )
+    db.commit()
+    return {"saved": True}
 
 @app.get("/health", include_in_schema=False)
 def health_check(db: Session = Depends(get_db)):
