@@ -1034,6 +1034,7 @@ async def submit_paid_application(
         "category": str(form.get("category") or "Senior").strip(),
         "date_of_birth": str(form.get("date_of_birth") or "").strip(),
         "indigene_lga": str(form.get("indigene_lga") or "Aliero").strip(),
+        "contract_expiration": str(form.get("contract_expiration") or "").strip(),
         "phone": str(form.get("phone") or "").strip(),
         "payment_ref": str(form.get("payment_ref") or "").strip(),
         "fee_ngn": fee_ngn,
