@@ -1159,6 +1159,218 @@ def approve_application(
     db.execute(text("UPDATE registration_applications SET status = 'APPROVED' WHERE id = :i"), {"i": app_id})
     db.commit()
     return {"approved": True, "created_ref": created_ref, "direct_route": direct_route}
+def ensure_matchcenter_tables(db: Session):
+    db.execute(text("""
+        CREATE TABLE IF NOT EXISTS wq_competitions (
+            id SERIAL PRIMARY KEY,
+            name VARCHAR(120) NOT NULL UNIQUE,
+            format VARCHAR(16) NOT NULL DEFAULT 'group',
+            town VARCHAR(60) NOT NULL DEFAULT 'Aliero'
+        )
+    """))
+    db.execute(text("""
+        CREATE TABLE IF NOT EXISTS wq_matches (
+            id SERIAL PRIMARY KEY,
+            competition_id INTEGER NOT NULL,
+            group_name VARCHAR(40) NOT NULL DEFAULT 'League',
+            match_date VARCHAR(20) NOT NULL,
+            kickoff_time VARCHAR(20) NOT NULL,
+            home_club_id INTEGER NOT NULL,
+            away_club_id INTEGER NOT NULL,
+            home_score INTEGER,
+            away_score INTEGER,
+            home_scorers TEXT DEFAULT '',
+            away_scorers TEXT DEFAULT '',
+            status VARCHAR(16) NOT NULL DEFAULT 'UPCOMING'
+        )
+    """))
+    db.commit()
+    defaults = [
+        ("Aliero Champions League 2026", "group", "Aliero"),
+        ("Aliero Premier League", "league", "Aliero"),
+        ("Aliero FA Cup", "group", "Aliero"),
+    ]
+    for cname, cfmt, ctown in defaults:
+        db.execute(
+            text("""
+                INSERT INTO wq_competitions (name, format, town)
+                VALUES (:n, :f, :t)
+                ON CONFLICT (name) DO NOTHING
+            """),
+            {"n": cname, "f": cfmt, "t": ctown},
+        )
+    rows = db.execute(text("SELECT id, name FROM wq_competitions")).fetchall()
+    for cid, cname in rows:
+        updated = cname.strip()
+        if "champions league" not in updated.lower():
+            updated = updated.replace("2026", "").replace("  ", " ").strip()
+        if "aliero" not in updated.lower():
+            updated = f"Aliero {updated}".strip()
+        if updated != cname:
+            try:
+                db.execute(
+                    text("UPDATE wq_competitions SET name = :n WHERE id = :i"),
+                    {"n": updated, "i": cid},
+                )
+            except Exception:
+                db.rollback()
+    db.commit()
+
+@app.get("/api/public/matchcenter")
+def get_matchcenter(competition_id: Optional[int] = None, db: Session = Depends(get_db)):
+    ensure_matchcenter_tables(db)
+    comps = [
+        {"id": r[0], "name": r[1], "format": r[2], "town": r[3]}
+        for r in db.execute(text("SELECT id, name, format, town FROM wq_competitions ORDER BY id ASC")).fetchall()
+    ]
+    active = next((c for c in comps if c["id"] == competition_id), None)
+    if not active:
+        active = next((c for c in comps if "champions league" in c["name"].lower()), comps[0])
+
+    clubs_map = {
+        c.id: {
+            "id": c.id,
+            "name": c.name,
+            "code": c.code,
+            "logo": (
+                c.logo_path
+                if (c.logo_path and (c.logo_path.startswith("http") or c.logo_path.startswith("/")))
+                else (f"/{c.logo_path}" if c.logo_path else "/static/wq_logo.png")
+            ),
+        }
+        for c in db.query(Club).all()
+    }
+
+    mrows = db.execute(
+        text("""
+            SELECT id, group_name, match_date, kickoff_time,
+                   home_club_id, away_club_id, home_score, away_score,
+                   home_scorers, away_scorers, status
+            FROM wq_matches
+            WHERE competition_id = :cid
+            ORDER BY match_date ASC, kickoff_time ASC, id ASC
+        """),
+        {"cid": active["id"]},
+    ).fetchall()
+
+    matches = []
+    buckets = {}
+    for r in mrows:
+        mid, grp, mdate, mtime, hid, aid, hs, ascore, hsc, asc, st = r
+        gname = "League" if active["format"] == "league" else (grp.strip() or "Group A")
+        home = clubs_map.get(hid, {"id": hid, "name": "TBD", "code": "TBD", "logo": "/static/wq_logo.png"})
+        away = clubs_map.get(aid, {"id": aid, "name": "TBD", "code": "TBD", "logo": "/static/wq_logo.png"})
+        matches.append({
+            "id": mid,
+            "group_name": gname,
+            "match_date": mdate,
+            "kickoff_time": mtime,
+            "home": home,
+            "away": away,
+            "home_score": hs,
+            "away_score": ascore,
+            "home_scorers": [x.strip() for x in (hsc or "").split(",") if x.strip()],
+            "away_scorers": [x.strip() for x in (asc or "").split(",") if x.strip()],
+            "status": st,
+        })
+        grp_table = buckets.setdefault(gname, {})
+        for side in (home, away):
+            grp_table.setdefault(side["id"], {
+                "club_id": side["id"],
+                "name": side["name"],
+                "logo": side["logo"],
+                "p": 0, "w": 0, "d": 0, "l": 0, "gf": 0, "ga": 0, "pts": 0,
+            })
+        if st.upper() in ("FT", "FINISHED") and hs is not None and ascore is not None:
+            ht = grp_table[home["id"]]
+            at = grp_table[away["id"]]
+            ht["p"] += 1
+            at["p"] += 1
+            ht["gf"] += int(hs)
+            ht["ga"] += int(ascore)
+            at["gf"] += int(ascore)
+            at["ga"] += int(hs)
+            if int(hs) > int(ascore):
+                ht["w"] += 1
+                ht["pts"] += 3
+                at["l"] += 1
+            elif int(hs) < int(ascore):
+                at["w"] += 1
+                at["pts"] += 3
+                ht["l"] += 1
+            else:
+                ht["d"] += 1
+                at["d"] += 1
+                ht["pts"] += 1
+                at["pts"] += 1
+
+    tables = []
+    for gname in sorted(buckets.keys()):
+        standings = sorted(
+            buckets[gname].values(),
+            key=lambda x: (-x["pts"], -(x["gf"] - x["ga"]), -x["gf"], x["name"]),
+        )
+        tables.append({"name": gname, "rows": standings})
+
+    return {
+        "competitions": comps,
+        "active": active,
+        "matches": matches,
+        "tables": tables,
+    }
+
+@app.post("/api/admin/matchcenter/match")
+async def admin_save_match(
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    require_roles(user, ["Super Administrator", "Registration Administrator", "News/Media Administrator"])
+    ensure_matchcenter_tables(db)
+    form = await request.form()
+    mid = str(form.get("match_id") or "").strip()
+    cid = int(form.get("competition_id") or 1)
+    grp = str(form.get("group_name") or "Group A").strip()
+    mdate = str(form.get("match_date") or str(date.today())).strip()
+    mtime = str(form.get("kickoff_time") or "4:00 PM").strip()
+    hid = int(form.get("home_club_id") or 0)
+    aid = int(form.get("away_club_id") or 0)
+    hs_raw = str(form.get("home_score") or "").strip()
+    as_raw = str(form.get("away_score") or "").strip()
+    hs = int(hs_raw) if hs_raw.isdigit() else None
+    ascore = int(as_raw) if as_raw.isdigit() else None
+    hsc = str(form.get("home_scorers") or "").strip()
+    asc = str(form.get("away_scorers") or "").strip()
+    st = str(form.get("status") or "UPCOMING").strip().upper()
+    if mid.isdigit():
+        db.execute(
+            text("""
+                UPDATE wq_matches
+                SET home_score = :hs, away_score = :ascore,
+                    home_scorers = :hsc, away_scorers = :asc, status = :st
+                WHERE id = :mid
+            """),
+            {"hs": hs, "ascore": ascore, "hsc": hsc, "asc": asc, "st": st, "mid": int(mid)},
+        )
+    else:
+        if hid <= 0 or aid <= 0 or hid == aid:
+            raise HTTPException(status_code=400, detail="Choose two different clubs.")
+        db.execute(
+            text("""
+                INSERT INTO wq_matches (
+                    competition_id, group_name, match_date, kickoff_time,
+                    home_club_id, away_club_id, home_score, away_score,
+                    home_scorers, away_scorers, status
+                ) VALUES (:cid, :grp, :md, :mt, :hid, :aid, :hs, :ascore, :hsc, :asc, :st)
+            """),
+            {
+                "cid": cid, "grp": grp, "md": mdate, "mt": mtime,
+                "hid": hid, "aid": aid, "hs": hs, "ascore": ascore,
+                "hsc": hsc, "asc": asc, "st": st,
+            },
+        )
+    db.commit()
+    return {"saved": True}
 
 @app.get("/health", include_in_schema=False)
 def health_check(db: Session = Depends(get_db)):
