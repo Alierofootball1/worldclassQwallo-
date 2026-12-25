@@ -1155,8 +1155,8 @@ def approve_application(
         db.add(player)
         db.commit()
         db.refresh(player)
-            contract_exp = str(d.get("contract_expiration") or "").strip()
-            if contract_exp:
+        contract_exp = str(d.get("contract_expiration") or "").strip()
+        if contract_exp:
             db.execute(text("ALTER TABLE players ADD COLUMN IF NOT EXISTS contract_expiration VARCHAR(40) DEFAULT ''"))
             db.execute(
                 text("UPDATE players SET contract_expiration = :ce WHERE id = :pid"),
