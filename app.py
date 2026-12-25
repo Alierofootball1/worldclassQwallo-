@@ -1163,11 +1163,12 @@ def approve_application(
                 {"ce": contract_exp, "pid": player.id},
             )
             db.commit()
-        created_ref = reg_number
-        direct_route = f"/print-id-card/{reg_number}"
+    created_ref = reg_number
+    direct_route = f"/print-id-card/{reg_number}"
     db.execute(text("UPDATE registration_applications SET status = 'APPROVED' WHERE id = :i"), {"i": app_id})
     db.commit()
     return {"approved": True, "created_ref": created_ref, "direct_route": direct_route}
+    
 def ensure_matchcenter_tables(db: Session):
     db.execute(text("""
         CREATE TABLE IF NOT EXISTS wq_competitions (
