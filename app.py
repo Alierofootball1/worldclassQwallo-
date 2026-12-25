@@ -542,7 +542,7 @@ async def admin_register_player(
             date_of_birth=dob_clean,
             indigene_lga=indigene_lga,
             registration_date=today,
-            expiry_date=date(today.year + 1, today.month, min(today.day, 28)),
+            expiry_date=date(today.year + 3, today.month, min(today.day, 28)),
             status="ACTIVE",
             photo_path=saved_photo,
         )
