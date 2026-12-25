@@ -1148,13 +1148,21 @@ def approve_application(
             date_of_birth=dob_clean,
             indigene_lga=d.get("indigene_lga") or "Aliero",
             registration_date=today,
-            expiry_date=date(today.year + 1, today.month, min(today.day, 28)),
+            expiry_date=date(today.year + 3, today.month, min(today.day, 28)),
             status="ACTIVE",
             photo_path=asset_url,
         )
         db.add(player)
         db.commit()
         db.refresh(player)
+            contract_exp = str(d.get("contract_expiration") or "").strip()
+        if contract_exp:
+            db.execute(text("ALTER TABLE players ADD COLUMN IF NOT EXISTS contract_expiration VARCHAR(40) DEFAULT ''"))
+            db.execute(
+                text("UPDATE players SET contract_expiration = :ce WHERE id = :pid"),
+                {"ce": contract_exp, "pid": player.id},
+            )
+            db.commit()
         created_ref = reg_number
         direct_route = f"/print-id-card/{reg_number}"
     db.execute(text("UPDATE registration_applications SET status = 'APPROVED' WHERE id = :i"), {"i": app_id})
