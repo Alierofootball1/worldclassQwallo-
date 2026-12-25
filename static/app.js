@@ -1741,6 +1741,8 @@ document.addEventListener("DOMContentLoaded", function () {
       var catIn = document.createElement("input"); catIn.value = "Senior";
       var dobIn = document.createElement("input"); dobIn.type = "date";
       var lgaIn = document.createElement("input"); lgaIn.value = "Aliero";
+      var contractIn = document.createElement("input");
+      contractIn.placeholder = "e.g. Until 2029";
       var phoneIn = document.createElement("input");
       var refIn = document.createElement("input");
       var assetIn = document.createElement("input"); assetIn.type = "file"; assetIn.accept = "image/*";
