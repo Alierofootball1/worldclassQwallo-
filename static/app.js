@@ -1759,6 +1759,7 @@ document.addEventListener("DOMContentLoaded", function () {
         addRow(fields, "Category (Senior / U17)", catIn);
         addRow(fields, "Date of Birth", dobIn);
         addRow(fields, "Indigene LGA", lgaIn);
+        addRow(fields, "Contract Expiration (e.g. Until 2029)", contractIn);
       }
       addRow(fields, "WhatsApp / Phone Number", phoneIn);
       addRow(fields, "Transfer Sender Name / Reference", refIn);
