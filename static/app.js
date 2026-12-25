@@ -1783,6 +1783,7 @@ document.addEventListener("DOMContentLoaded", function () {
         fd.append("category", catIn.value);
         fd.append("date_of_birth", dobIn.value);
         fd.append("indigene_lga", lgaIn.value);
+        fd.append("contract_expiration", contractIn.value);
         fd.append("phone", phoneIn.value);
         fd.append("payment_ref", refIn.value);
         if (assetIn.files && assetIn.files[0]) fd.append("asset", assetIn.files[0]);
