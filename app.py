@@ -944,10 +944,10 @@ body{{font-family:system-ui,sans-serif;background:#eef2f6;display:flex;flex-dire
       <div>Club: {esc(club_name)}</div>
       <div>{esc(p.position)} • {esc(p.category)}</div>
       <div>Status: {esc(p.status)}</div>
-    </div>
+      <div>Contract: <b>{esc(contract_exp)}</b></div>
+      </div>
     <img class="qr" src="data:image/png;base64,{qr_b64}" alt="QR">
   </div>
-</div>
 <button class="btn" onclick="window.print()">Print / Save PDF</button>
 </body></html>"""
     return HTMLResponse(content=page)
