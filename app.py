@@ -6,9 +6,12 @@ import secrets
 from datetime import datetime, date
 from typing import Optional
 import jwt
-import cloudinary
-import cloudinary.uploader
-from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form, Query
+try:
+    import cloudinary
+    import cloudinary.uploader
+except ImportError:  # Local uploads remain available when Cloudinary is not configured.
+    cloudinary = None
+from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import StreamingResponse, FileResponse, JSONResponse, Response
@@ -172,6 +175,8 @@ def run_safe_migrations():
             cols = [c["name"] for c in insp.get_columns("players")]
             if "indigene_lga" not in cols:
                 conn.execute(text("ALTER TABLE players ADD COLUMN indigene_lga VARCHAR(80) DEFAULT 'Aliero' NOT NULL"))
+            if "contract_expiration" not in cols:
+                conn.execute(text("ALTER TABLE players ADD COLUMN contract_expiration VARCHAR(40) DEFAULT ''"))
         if "clubs" in insp.get_table_names():
             ccols = [c["name"] for c in insp.get_columns("clubs")]
             if "founded_year" not in ccols:
@@ -187,6 +192,7 @@ run_safe_migrations()
 
 os.makedirs("uploads/players", exist_ok=True)
 os.makedirs("uploads/clubs", exist_ok=True)
+os.makedirs("uploads/coaches", exist_ok=True)
 os.makedirs("static", exist_ok=True)
 
 SECRET_KEY = os.getenv("AFA_SECRET_KEY", "alierofootball-worldclassqwallo-2026-secret")
@@ -226,7 +232,7 @@ async def upload_image_asset(upload_file: Optional[UploadFile], folder: str, pub
     c_url = (os.getenv("CLOUDINARY_URL") or "").replace("\n", "").replace("\r", "").strip()
     if c_url.startswith("CLOUDINARY_URL="):
         c_url = c_url.split("=", 1)[1].strip()
-    if c_url.startswith("cloudinary://"):
+    if c_url.startswith("cloudinary://") and cloudinary is not None:
         try:
             creds, cloud_name = c_url[len("cloudinary://"):].rsplit("@", 1)
             api_key, api_secret = creds.split(":", 1)
@@ -241,7 +247,14 @@ async def upload_image_asset(upload_file: Optional[UploadFile], folder: str, pub
                 return res.get("secure_url")
         except Exception as e:
             raise HTTPException(status_code=400, detail=f"Cloudinary error: {type(e).__name__}: {str(e)}")
-    raise HTTPException(status_code=400, detail="CLOUDINARY_URL is missing or does not start with cloudinary://")
+    # Render's local filesystem is ephemeral unless a persistent disk is attached.
+    # This fallback keeps development and first-time setup functional.
+    os.makedirs(local_dir, exist_ok=True)
+    safe_name = f"{public_id}{ext}"
+    target = os.path.join(local_dir, safe_name)
+    with open(target, "wb") as out:
+        out.write(raw_bytes)
+    return "/" + target.replace(os.sep, "/")
 
 def seed_initial_data():
     default_pw = os.getenv("SUPERADMIN_PASSWORD", "AFA2026Launch!")
@@ -471,7 +484,6 @@ def admin_list_players(user: User = Depends(get_current_user), db: Session = Dep
         for p in players
     ]
     
-from fastapi import Request
 @app.post("/api/admin/players")
 async def admin_register_player(
     request: Request,
@@ -539,7 +551,7 @@ async def admin_register_player(
             club_id=club.id,
             position=position,
             category=cat,
-            date_of_birth=dob_clean,
+            date_of_birth=dob,
             indigene_lga=indigene_lga,
             registration_date=today,
             expiry_date=date(today.year + 3, today.month, min(today.day, 28)),
@@ -829,9 +841,10 @@ async def admin_edit_player(
     return {"id": p.id, "reg_number": p.registration_number}
 @app.get("/api/public/stats/leaders")
 def get_stat_leaders(db: Session = Depends(get_db)):
-    db.execute(text("""
+    id_pk = "SERIAL PRIMARY KEY" if db.bind.dialect.name == "postgresql" else "INTEGER PRIMARY KEY AUTOINCREMENT"
+    db.execute(text(f"""
         CREATE TABLE IF NOT EXISTS match_player_stats (
-            id SERIAL PRIMARY KEY,
+            id {id_pk},
             player_id INTEGER NOT NULL,
             goals INTEGER NOT NULL DEFAULT 0,
             assists INTEGER NOT NULL DEFAULT 0,
@@ -870,9 +883,10 @@ async def admin_add_player_stat(
     db: Session = Depends(get_db),
 ):
     require_roles(user, ["Super Administrator", "Registration Administrator", "News/Media Administrator"])
-    db.execute(text("""
+    id_pk = "SERIAL PRIMARY KEY" if db.bind.dialect.name == "postgresql" else "INTEGER PRIMARY KEY AUTOINCREMENT"
+    db.execute(text(f"""
         CREATE TABLE IF NOT EXISTS match_player_stats (
-            id SERIAL PRIMARY KEY,
+            id {id_pk},
             player_id INTEGER NOT NULL,
             goals INTEGER NOT NULL DEFAULT 0,
             assists INTEGER NOT NULL DEFAULT 0,
@@ -913,7 +927,6 @@ def print_player_id_card(reg_number: str, db: Session = Depends(get_db)):
     photo_src = p.photo_path or "/static/wq_logo.png"
     if not photo_src.startswith("http") and not photo_src.startswith("/"):
         photo_src = "/" + photo_src
-            db.execute(text("ALTER TABLE players ADD COLUMN IF NOT EXISTS contract_expiration VARCHAR(40) DEFAULT ''"))
     db.commit()
     ce_row = db.execute(
         text("SELECT contract_expiration FROM players WHERE id = :pid"),
@@ -952,9 +965,10 @@ body{{font-family:system-ui,sans-serif;background:#eef2f6;display:flex;flex-dire
 </body></html>"""
     return HTMLResponse(content=page)
 def ensure_applications_table(db: Session):
-    db.execute(text("""
+    id_pk = "SERIAL PRIMARY KEY" if db.bind.dialect.name == "postgresql" else "INTEGER PRIMARY KEY AUTOINCREMENT"
+    db.execute(text(f"""
         CREATE TABLE IF NOT EXISTS registration_applications (
-            id SERIAL PRIMARY KEY,
+            id {id_pk},
             app_type VARCHAR(16) NOT NULL,
             payload_json TEXT NOT NULL,
             asset_url TEXT,
@@ -1006,10 +1020,10 @@ async def submit_paid_application(
     ensure_applications_table(db)
     form = await request.form()
     app_type = str(form.get("app_type") or "").strip().lower()
-    if app_type not in ("club", "player"):
-        raise HTTPException(status_code=400, detail="Application type must be club or player.")
+    if app_type not in ("club", "player", "coach"):
+        raise HTTPException(status_code=400, detail="Application type must be club, player or coach.")
     receipt = form.get("receipt")
-    if receipt is None or not getattr(receipt, "filename", None):
+    if app_type != "coach" and (receipt is None or not getattr(receipt, "filename", None)):
         raise HTTPException(status_code=400, detail="Please upload evidence of payment.")
     asset = form.get("asset")
     if asset is None or not getattr(asset, "filename", None):
@@ -1022,15 +1036,23 @@ async def submit_paid_application(
         if not fname.endswith(".png"):
             raise HTTPException(status_code=400, detail="Club logo must end in .png.")
         validate_club_png(asset_bytes)
-    else:
+    elif app_type == "player":
         validate_white_passport(asset_bytes)
+    else:
+        # Coaches may upload a portrait or coaching certificate image.
+        try:
+            from PIL import Image
+            import io
+            Image.open(io.BytesIO(asset_bytes)).verify()
+        except Exception:
+            raise HTTPException(status_code=400, detail="Coach attachment must be a valid image file.")
 
     tag = uuid.uuid4().hex[:10].upper()
-    receipt_url = await upload_image_asset(receipt, "worldclassqwallo/receipts", f"RCP-{tag}", "uploads/receipts")
-    folder = "worldclassqwallo/clubs" if app_type == "club" else "worldclassqwallo/players"
-    local_dir = "uploads/clubs" if app_type == "club" else "uploads/players"
+    receipt_url = await upload_image_asset(receipt, "worldclassqwallo/receipts", f"RCP-{tag}", "uploads/receipts") if receipt is not None and getattr(receipt, "filename", None) else None
+    folder = "worldclassqwallo/clubs" if app_type == "club" else ("worldclassqwallo/coaches" if app_type == "coach" else "worldclassqwallo/players")
+    local_dir = "uploads/clubs" if app_type == "club" else ("uploads/coaches" if app_type == "coach" else "uploads/players")
     asset_url = await upload_image_asset(asset, folder, f"APP-{tag}", local_dir)
-    fee_ngn = 2000 if app_type == "club" else 1000
+    fee_ngn = 2000 if app_type == "club" else (1000 if app_type == "player" else 0)
     payload = {
         "name": str(form.get("name") or "").strip(),
         "code": str(form.get("code") or "").strip().upper()[:5],
@@ -1045,9 +1067,14 @@ async def submit_paid_application(
         "phone": str(form.get("phone") or "").strip(),
         "payment_ref": str(form.get("payment_ref") or "").strip(),
         "fee_ngn": fee_ngn,
+        "role": str(form.get("role") or "Coach").strip()[:40],
+        "qualification": str(form.get("qualification") or "").strip()[:160],
+        "experience": str(form.get("experience") or "").strip()[:120],
     }
     if not payload["name"]:
         raise HTTPException(status_code=400, detail="Name is required.")
+    if app_type != "coach" and not payload["payment_ref"]:
+        raise HTTPException(status_code=400, detail="Payment reference is required.")
     db.execute(
         text("""
             INSERT INTO registration_applications (app_type, payload_json, asset_url, receipt_url, status)
@@ -1106,7 +1133,14 @@ def approve_application(
     app_type, raw_json, asset_url, _ = row
     d = json.loads(raw_json or "{}")
     today = date.today()
-    if app_type == "club":
+    if app_type == "coach":
+        id_pk = "SERIAL PRIMARY KEY" if db.bind.dialect.name == "postgresql" else "INTEGER PRIMARY KEY AUTOINCREMENT"
+        db.execute(text(f"""CREATE TABLE IF NOT EXISTS wq_coaches (id {id_pk}, full_name VARCHAR(150) NOT NULL, role VARCHAR(60) DEFAULT 'Coach', phone VARCHAR(30) DEFAULT '', qualification VARCHAR(160) DEFAULT '', experience VARCHAR(120) DEFAULT '', club_code VARCHAR(10) DEFAULT '', photo_url TEXT, approved_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)"""))
+        db.execute(text("INSERT INTO wq_coaches (full_name, role, phone, qualification, experience, club_code, photo_url) VALUES (:n,:role,:phone,:q,:e,:club,:photo)"), {"n":d.get("name"),"role":d.get("role") or "Coach","phone":d.get("phone") or "","q":d.get("qualification") or "","e":d.get("experience") or "","club":d.get("club_code") or "","photo":asset_url})
+        db.commit()
+        created_ref = f"COACH-{app_id}"
+        direct_route = "/"
+    elif app_type == "club":
         code = (d.get("code") or d.get("name", "CLB")[:3]).upper()[:5]
         existing = db.query(Club).filter(Club.code == code).first()
         if existing:
@@ -1152,7 +1186,7 @@ def approve_application(
             club_id=club.id,
             position=d.get("position") or "Midfielder",
             category=cat,
-            date_of_birth=dob_clean,
+            date_of_birth=dob,
             indigene_lga=d.get("indigene_lga") or "Aliero",
             registration_date=today,
             expiry_date=date(today.year + 3, today.month, min(today.day, 28)),
@@ -1164,30 +1198,44 @@ def approve_application(
         db.refresh(player)
         contract_exp = str(d.get("contract_expiration") or "").strip()
         if contract_exp:
-            db.execute(text("ALTER TABLE players ADD COLUMN IF NOT EXISTS contract_expiration VARCHAR(40) DEFAULT ''"))
             db.execute(
                 text("UPDATE players SET contract_expiration = :ce WHERE id = :pid"),
                 {"ce": contract_exp, "pid": player.id},
             )
             db.commit()
-    created_ref = reg_number
-    direct_route = f"/print-id-card/{reg_number}"
+    if app_type == "player":
+        created_ref = reg_number
+        direct_route = f"/print-id-card/{reg_number}"
     db.execute(text("UPDATE registration_applications SET status = 'APPROVED' WHERE id = :i"), {"i": app_id})
     db.commit()
     return {"approved": True, "created_ref": created_ref, "direct_route": direct_route}
-    
+
+@app.post("/api/admin/applications/{app_id}/reject")
+def reject_application(app_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    require_roles(user, ["Super Administrator", "Registration Administrator"])
+    ensure_applications_table(db)
+    row = db.execute(text("SELECT status FROM registration_applications WHERE id = :i"), {"i": app_id}).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Application not found.")
+    if row[0] != "PENDING":
+        raise HTTPException(status_code=400, detail="Application already processed.")
+    db.execute(text("UPDATE registration_applications SET status = 'REJECTED' WHERE id = :i"), {"i": app_id})
+    db.commit()
+    return {"rejected": True, "id": app_id}
+
 def ensure_matchcenter_tables(db: Session):
-    db.execute(text("""
+    id_pk = "SERIAL PRIMARY KEY" if db.bind.dialect.name == "postgresql" else "INTEGER PRIMARY KEY AUTOINCREMENT"
+    db.execute(text(f"""
         CREATE TABLE IF NOT EXISTS wq_competitions (
-            id SERIAL PRIMARY KEY,
+            id {id_pk},
             name VARCHAR(120) NOT NULL UNIQUE,
             format VARCHAR(16) NOT NULL DEFAULT 'group',
             town VARCHAR(60) NOT NULL DEFAULT 'Aliero'
         )
     """))
-    db.execute(text("""
+    db.execute(text(f"""
         CREATE TABLE IF NOT EXISTS wq_matches (
-            id SERIAL PRIMARY KEY,
+            id {id_pk},
             competition_id INTEGER NOT NULL,
             group_name VARCHAR(40) NOT NULL DEFAULT 'League',
             match_date VARCHAR(20) NOT NULL,
@@ -1241,8 +1289,11 @@ def get_matchcenter(competition_id: Optional[int] = None, db: Session = Depends(
         for r in db.execute(text("SELECT id, name, format, town FROM wq_competitions ORDER BY id ASC")).fetchall()
     ]
     active = next((c for c in comps if c["id"] == competition_id), None)
-    if not active:
+    if not active and comps:
         active = next((c for c in comps if "champions league" in c["name"].lower()), comps[0])
+
+    if not active:
+        return {"competitions": [], "active": None, "matches": [], "tables": []}
 
     clubs_map = {
         c.id: {
@@ -1290,6 +1341,11 @@ def get_matchcenter(competition_id: Optional[int] = None, db: Session = Depends(
             "away_scorers": [x.strip() for x in (asc or "").split(",") if x.strip()],
             "status": st,
         })
+        # Group-stage competitions show tables only for actual groups; knockout rounds
+        # remain visible as fixtures but must not create misleading mini-tables.
+        is_table_match = active["format"] == "league" or grp.strip().lower().startswith("group")
+        if not is_table_match:
+            continue
         grp_table = buckets.setdefault(gname, {})
         for side in (home, away):
             grp_table.setdefault(side["id"], {
@@ -1342,7 +1398,7 @@ async def admin_save_match(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    require_roles(user, ["Super Administrator", "Registration Administrator", "News/Media Administrator"])
+    require_roles(user, ["Super Administrator", "Registration Administrator", "Competition Administrator", "News/Media Administrator"])
     ensure_matchcenter_tables(db)
     form = await request.form()
     mid = str(form.get("match_id") or "").strip()
@@ -1359,19 +1415,33 @@ async def admin_save_match(
     hsc = str(form.get("home_scorers") or "").strip()
     asc = str(form.get("away_scorers") or "").strip()
     st = str(form.get("status") or "UPCOMING").strip().upper()
+    st = {"SCHEDULED": "UPCOMING", "COMPLETED": "FT", "FINISHED": "FT", "FULL TIME": "FT"}.get(st, st)
+    if st not in ("UPCOMING", "LIVE", "HT", "FT", "POSTPONED", "CANCELLED"):
+        raise HTTPException(status_code=400, detail="Invalid match status.")
+    if cid <= 0 or not db.execute(text("SELECT id FROM wq_competitions WHERE id = :i"), {"i": cid}).fetchone():
+        raise HTTPException(status_code=400, detail="Choose a valid competition.")
+    if hid <= 0 or aid <= 0 or hid == aid:
+        raise HTTPException(status_code=400, detail="Choose two different clubs.")
+    if not db.query(Club).filter(Club.id == hid).first() or not db.query(Club).filter(Club.id == aid).first():
+        raise HTTPException(status_code=400, detail="One of the selected clubs does not exist.")
+    if not mdate:
+        raise HTTPException(status_code=400, detail="Match date is required.")
+    if st == "FT" and (hs is None or ascore is None):
+        raise HTTPException(status_code=400, detail="Enter both scores before marking a match full-time.")
     if mid.isdigit():
-        db.execute(
+        result = db.execute(
             text("""
                 UPDATE wq_matches
-                SET home_score = :hs, away_score = :ascore,
-                    home_scorers = :hsc, away_scorers = :asc, status = :st
-                WHERE id = :mid
+                SET competition_id=:cid, group_name=:grp, match_date=:md, kickoff_time=:mt,
+                    home_club_id=:hid, away_club_id=:aid, home_score=:hs, away_score=:ascore,
+                    home_scorers=:hsc, away_scorers=:asc, status=:st
+                WHERE id=:mid
             """),
-            {"hs": hs, "ascore": ascore, "hsc": hsc, "asc": asc, "st": st, "mid": int(mid)},
+            {"cid":cid,"grp":grp,"md":mdate,"mt":mtime,"hid":hid,"aid":aid,"hs":hs,"ascore":ascore,"hsc":hsc,"asc":asc,"st":st,"mid":int(mid)},
         )
+        if result.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Match not found.")
     else:
-        if hid <= 0 or aid <= 0 or hid == aid:
-            raise HTTPException(status_code=400, detail="Choose two different clubs.")
         db.execute(
             text("""
                 INSERT INTO wq_matches (
@@ -1380,18 +1450,15 @@ async def admin_save_match(
                     home_scorers, away_scorers, status
                 ) VALUES (:cid, :grp, :md, :mt, :hid, :aid, :hs, :ascore, :hsc, :asc, :st)
             """),
-            {
-                "cid": cid, "grp": grp, "md": mdate, "mt": mtime,
-                "hid": hid, "aid": aid, "hs": hs, "ascore": ascore,
-                "hsc": hsc, "asc": asc, "st": st,
-            },
+            {"cid":cid,"grp":grp,"md":mdate,"mt":mtime,"hid":hid,"aid":aid,"hs":hs,"ascore":ascore,"hsc":hsc,"asc":asc,"st":st},
         )
     db.commit()
     return {"saved": True}
 def ensure_news_table(db: Session):
-    db.execute(text("""
+    id_pk = "SERIAL PRIMARY KEY" if db.bind.dialect.name == "postgresql" else "INTEGER PRIMARY KEY AUTOINCREMENT"
+    db.execute(text(f"""
         CREATE TABLE IF NOT EXISTS wq_news (
-            id SERIAL PRIMARY KEY,
+            id {id_pk},
             title VARCHAR(200) NOT NULL,
             body TEXT NOT NULL,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -1444,7 +1511,7 @@ async def save_competition(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    require_roles(user, ["Super Administrator", "Registration Administrator"])
+    require_roles(user, ["Super Administrator", "Registration Administrator", "Competition Administrator"])
     ensure_matchcenter_tables(db)
     form = await request.form()
     cid = str(form.get("id") or "").strip()
