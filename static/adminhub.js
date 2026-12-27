@@ -1,289 +1,32 @@
-document.addEventListener("DOMContentLoaded", function () {
-  var subnav = document.querySelector(".admin-subnav");
-  var dash = document.getElementById("admin-dashboard");
-  if (!subnav || !dash || document.getElementById("wq-hub-panel")) return;
-
-  function tok() {
-    return (typeof authToken !== "undefined" && authToken) || localStorage.getItem("wq_token") || "";
-  }
-  function hdr() {
-    var t = tok();
-    return t ? { "Authorization": "Bearer " + t } : {};
-  }
-
-  var panel = document.createElement("div");
-  panel.id = "wq-hub-panel";
-  panel.className = "card admin-panel";
-  panel.style.display = "none";
-  subnav.insertAdjacentElement("afterend", panel);
-
-  function addField(parent, label, el) {
-    var w = document.createElement("div");
-    w.style.marginBottom = "8px";
-    var l = document.createElement("label");
-    l.textContent = label;
-    l.style.cssText = "display:block;font-size:12px;font-weight:700;margin-bottom:3px;";
-    el.style.cssText = "width:100%;padding:8px;box-sizing:border-box;";
-    w.appendChild(l);
-    w.appendChild(el);
-    parent.appendChild(w);
-  }
-
-  function openHub(titleText, loader) {
-    document.querySelectorAll(".admin-panel").forEach(function (p) {
-      p.style.display = "none";
-    });
-    panel.style.display = "block";
-    panel.replaceChildren();
-    var h = document.createElement("h3");
-    h.textContent = titleText;
-    panel.appendChild(h);
-    var status = document.createElement("div");
-    panel.appendChild(status);
-    var body = document.createElement("div");
-    panel.appendChild(body);
-    loader(body, status);
-  }
-
-  function addBtn(label, gold, fn) {
-    var b = document.createElement("button");
-    b.type = "button";
-    b.className = gold ? "btn btn-sm btn-gold" : "btn btn-sm";
-    b.textContent = label;
-    b.onclick = fn;
-    subnav.appendChild(b);
-  }
-
-  addBtn("Edit Clubs", true, function () {
-    openHub("Add / Edit Clubs", async function (body, status) {
-      var res = await fetch("/api/public/clubs");
-      var clubs = res.ok ? await res.json() : [];
-      var editor = document.createElement("div");
-      body.appendChild(editor);
-      clubs.forEach(function (c) {
-        var row = document.createElement("div");
-        row.className = "match-card";
-        row.style.cssText = "display:flex;justify-content:space-between;align-items:center;padding:8px;margin-bottom:6px;";
-        var txt = document.createElement("span");
-        txt.textContent = c.code + " — " + c.name;
-        var eb = document.createElement("button");
-        eb.type = "button";
-        eb.className = "btn btn-sm btn-gold";
-        eb.textContent = "Edit";
-        eb.onclick = function () {
-          editor.replaceChildren();
-          var n = document.createElement("input"); n.value = c.name || "";
-          var cd = document.createElement("input"); cd.value = c.code || "";
-          var sc = document.createElement("input"); sc.value = c.scope || "Both";
-          var yr = document.createElement("input"); yr.value = c.founded_year || "Unverified";
-          var hi = document.createElement("textarea"); hi.rows = 2; hi.value = c.history || "";
-          var ac = document.createElement("textarea"); ac.rows = 2; ac.value = c.achievements || "";
-          var lg = document.createElement("input"); lg.type = "file"; lg.accept = "image/png,image/*";
-          addField(editor, "Club Name", n);
-          addField(editor, "Club Code", cd);
-          addField(editor, "Scope (Senior / U17 / Both)", sc);
-          addField(editor, "Founded Year", yr);
-          addField(editor, "History", hi);
-          addField(editor, "Achievements", ac);
-          addField(editor, "Replace Logo", lg);
-          var sv = document.createElement("button");
-          sv.type = "button";
-          sv.className = "btn btn-sm btn-gold";
-          sv.textContent = "Save Club";
-          sv.onclick = async function () {
-            var fd = new FormData();
-            fd.append("name", n.value);
-            fd.append("code", cd.value);
-            fd.append("category_scope", sc.value);
-            fd.append("founded_year", yr.value);
-            fd.append("history", hi.value);
-            fd.append("achievements", ac.value);
-            if (lg.files && lg.files[0]) fd.append("logo", lg.files[0]);
-            var r = await fetch("/api/admin/clubs/" + c.id, { method: "PUT", headers: hdr(), body: fd });
-            var d = await r.json().catch(function () { return {}; });
-            status.className = r.ok ? "alert alert-ok" : "alert alert-err";
-            status.textContent = r.ok ? "Club saved!" : (d.detail || "Could not save club.");
-          };
-          editor.appendChild(sv);
-        };
-        row.appendChild(txt);
-        row.appendChild(eb);
-        body.appendChild(row);
-      });
-    });
-  });
-
-  addBtn("Edit Players", false, function () {
-    openHub("Edit Players & Passports", async function (body, status) {
-      var [cRes, pRes] = await Promise.all([
-        fetch("/api/public/clubs"),
-        fetch("/api/admin/players", { headers: hdr() })
-      ]);
-      var clubs = cRes.ok ? await cRes.json() : [];
-      var players = pRes.ok ? await pRes.json() : [];
-      var editor = document.createElement("div");
-      body.appendChild(editor);
-      players.forEach(function (p) {
-        var row = document.createElement("div");
-        row.className = "match-card";
-        row.style.cssText = "display:flex;justify-content:space-between;align-items:center;padding:8px;margin-bottom:6px;";
-        var txt = document.createElement("span");
-        txt.textContent = p.reg_number + " — " + p.full_name;
-        var eb = document.createElement("button");
-        eb.type = "button";
-        eb.className = "btn btn-sm btn-gold";
-        eb.textContent = "Edit";
-        eb.onclick = function () {
-          editor.replaceChildren();
-          var fn = document.createElement("input"); fn.value = p.full_name || "";
-          var cl = document.createElement("select");
-          clubs.forEach(function (item) {
-            var opt = document.createElement("option");
-            opt.value = item.id;
-            opt.textContent = item.name;
-            if (item.id === p.club_id) opt.selected = true;
-            cl.appendChild(opt);
-          });
-          var po = document.createElement("input"); po.value = p.position || "Midfielder";
-          var ca = document.createElement("input"); ca.value = p.category || "Senior";
-          var lg = document.createElement("input"); lg.value = p.indigene_lga || "Aliero";
-          var st = document.createElement("input"); st.value = p.status || "ACTIVE";
-          var ph = document.createElement("input"); ph.type = "file"; ph.accept = "image/*";
-          addField(editor, "Full Name", fn);
-          addField(editor, "Club", cl);
-          addField(editor, "Position", po);
-          addField(editor, "Category", ca);
-          addField(editor, "Indigene LGA", lg);
-          addField(editor, "Status", st);
-          addField(editor, "Replace Passport", ph);
-          var sv = document.createElement("button");
-          sv.type = "button";
-          sv.className = "btn btn-sm btn-gold";
-          sv.textContent = "Save Player";
-          sv.onclick = async function () {
-            var fd = new FormData();
-            fd.append("full_name", fn.value);
-            fd.append("club_id", cl.value);
-            fd.append("position", po.value);
-            fd.append("category", ca.value);
-            fd.append("indigene_lga", lg.value);
-            fd.append("status", st.value);
-            if (ph.files && ph.files[0]) fd.append("photo", ph.files[0]);
-            var r = await fetch("/api/admin/players/" + p.id, { method: "PUT", headers: hdr(), body: fd });
-            var d = await r.json().catch(function () { return {}; });
-            status.className = r.ok ? "alert alert-ok" : "alert alert-err";
-            status.textContent = r.ok ? "Player saved!" : (d.detail || "Could not save player.");
-          };
-          editor.appendChild(sv);
-        };
-        row.appendChild(txt);
-        row.appendChild(eb);
-        body.appendChild(row);
-      });
-    });
-  });
-
-  addBtn("Competitions", false, function () {
-    openHub("Add / Edit Competitions (Aliero, Jega, Kebbi)", async function (body, status) {
-      var res = await fetch("/api/public/matchcenter");
-      var data = res.ok ? await res.json() : { competitions: [] };
-      var editId = "";
-      var nm = document.createElement("input"); nm.placeholder = "e.g. Jega Champions League 2026";
-      var fmt = document.createElement("select");
-      [["group", "Cup (Group A, Group B...)"], ["league", "League (Single Table)"]].forEach(function (pair) {
-        var o = document.createElement("option");
-        o.value = pair[0];
-        o.textContent = pair[1];
-        fmt.appendChild(o);
-      });
-      var town = document.createElement("input"); town.value = "Aliero";
-      addField(body, "Competition Name", nm);
-      addField(body, "Table Format", fmt);
-      addField(body, "Town / Scope", town);
-      var sv = document.createElement("button");
-      sv.type = "button";
-      sv.className = "btn btn-sm btn-gold";
-      sv.textContent = "Save Competition";
-      sv.onclick = async function () {
-        var fd = new FormData();
-        if (editId) fd.append("id", editId);
-        fd.append("name", nm.value);
-        fd.append("format", fmt.value);
-        fd.append("town", town.value);
-        var r = await fetch("/api/admin/matchcenter/competition", { method: "POST", headers: hdr(), body: fd });
-        status.className = r.ok ? "alert alert-ok" : "alert alert-err";
-        status.textContent = r.ok ? "Competition saved!" : "Enter a competition name.";
-      };
-      body.appendChild(sv);
-      (data.competitions || []).forEach(function (c) {
-        var row = document.createElement("div");
-        row.className = "match-card";
-        row.style.cssText = "display:flex;justify-content:space-between;align-items:center;padding:8px;margin-top:8px;";
-        var txt = document.createElement("span");
-        txt.textContent = c.name + " (" + c.format + ")";
-        var eb = document.createElement("button");
-        eb.type = "button";
-        eb.className = "btn btn-sm";
-        eb.textContent = "Edit";
-        eb.onclick = function () {
-          editId = String(c.id);
-          nm.value = c.name;
-          fmt.value = c.format;
-          town.value = c.town;
-        };
-        row.appendChild(txt);
-        row.appendChild(eb);
-        body.appendChild(row);
-      });
-    });
-  });
-
-  addBtn("News & Updates", false, function () {
-    openHub("Add / Edit News", async function (body, status) {
-      var editId = "";
-      var t = document.createElement("input"); t.placeholder = "Headline";
-      var b = document.createElement("textarea"); b.rows = 3; b.placeholder = "Match report or announcement";
-      addField(body, "Headline", t);
-      addField(body, "Story", b);
-      var sv = document.createElement("button");
-      sv.type = "button";
-      sv.className = "btn btn-sm btn-gold";
-      sv.textContent = "Publish / Update News";
-      sv.onclick = async function () {
-        var fd = new FormData();
-        if (editId) fd.append("id", editId);
-        fd.append("title", t.value);
-        fd.append("body", b.value);
-        var r = await fetch("/api/admin/hub-news", { method: "POST", headers: hdr(), body: fd });
-        status.className = r.ok ? "alert alert-ok" : "alert alert-err";
-        status.textContent = r.ok ? "News saved!" : "Headline and story are required.";
-      };
-      body.appendChild(sv);
-      var res = await fetch("/api/public/hub-news");
-      var list = res.ok ? await res.json() : [];
-      list.forEach(function (n) {
-        var row = document.createElement("div");
-        row.className = "match-card";
-        row.style.cssText = "display:flex;justify-content:space-between;align-items:center;padding:8px;margin-top:8px;";
-        var txt = document.createElement("span");
-        txt.textContent = n.title;
-        var eb = document.createElement("button");
-        eb.type = "button";
-        eb.className = "btn btn-sm";
-        eb.textContent = "Edit";
-        eb.onclick = function () { editId = String(n.id); t.value = n.title; b.value = n.body; };
-        row.appendChild(txt);
-        row.appendChild(eb);
-        body.appendChild(row);
-      });
-    });
-  });
-
-  [["Stats", "wq-stat-logger"], ["Pending Receipts", "wq-pending-apps-card"], ["Bulk CSV", "wq-bulk-csv-card"], ["Matches", "wq-mc-admin"]].forEach(function (pair) {
-    addBtn(pair[0], false, function () {
-      var target = document.getElementById(pair[1]);
-      if (target) target.scrollIntoView({ behavior: "smooth" });
-    });
-  });
+document.addEventListener("DOMContentLoaded",()=>{
+ const token=()=>localStorage.getItem("wq_token")||window.authToken||"";const headers=()=>({Authorization:"Bearer "+token()});
+ window.loadPendingApplications=async function(){const box=document.getElementById("pending-applications-list");if(!box)return;box.textContent="Loading…";try{const r=await fetch("/api/admin/applications",{headers:headers()});if(!r.ok)throw new Error((await r.json()).detail||"Could not load applications");const rows=await r.json();const count=document.getElementById("pending-count");if(count)count.textContent=rows.length?`(${rows.length})`:"(0)";if(!rows.length){box.textContent="No pending applications.";return;}box.replaceChildren();rows.forEach(a=>{const card=document.createElement("article");card.className="match-card";const title=document.createElement("h4");title.textContent=`${a.app_type.toUpperCase()} — ${a.data.name||"Applicant"}`;const details=document.createElement("p");details.textContent=[a.data.club_code,a.data.position,a.data.role,a.data.phone,a.data.payment_ref].filter(Boolean).join(" · ");card.append(title,details);[["View attachment",a.asset_url],["View receipt",a.receipt_url]].forEach(([label,url])=>{if(url){const link=document.createElement("a");link.href=url;link.target="_blank";link.rel="noopener";link.textContent=label;link.className="btn btn-sm btn-outline";card.append(link);}});const actions=document.createElement("div");actions.style.cssText="display:flex;gap:8px;margin-top:10px";[["Approve","approve","btn btn-gold"],["Reject","reject","btn btn-danger"]].forEach(([label,action,cls])=>{const b=document.createElement("button");b.type="button";b.className=cls;b.textContent=label;b.onclick=async()=>{if(!confirm(`${label} this ${a.app_type} application?`))return;b.disabled=true;try{const rr=await fetch(`/api/admin/applications/${a.id}/${action}`,{method:"POST",headers:headers()});const d=await rr.json().catch(()=>({}));if(!rr.ok)throw new Error(d.detail||"Action failed");await loadPendingApplications();alert(action==="approve"?`Approved: ${d.created_ref||"Saved"}`:"Application rejected.");}catch(e){alert(e.message);b.disabled=false;}};actions.append(b);});card.append(actions);box.append(card);});}catch(e){box.textContent=e.message;}};
+ window.loadCompetitionAdmin=async function(){const sel=document.getElementById("wq-edit-comp");if(!sel)return;try{const r=await fetch("/api/public/matchcenter");const d=await r.json();sel.replaceChildren(new Option("Create new competition",""));(d.competitions||[]).forEach(c=>sel.add(new Option(c.name,c.id)));sel.onchange=()=>{const c=(d.competitions||[]).find(x=>String(x.id)===sel.value);document.getElementById("wq-comp-name").value=c?.name||"";document.getElementById("wq-comp-format").value=c?.format||"group";document.getElementById("wq-comp-town").value=c?.town||"Aliero";};}catch(e){document.getElementById("competition-admin-msg").textContent=e.message;}};
+ window.saveWqCompetition=async function(){const msg=document.getElementById("competition-admin-msg");const fd=new FormData();fd.append("id",document.getElementById("wq-edit-comp").value);fd.append("name",document.getElementById("wq-comp-name").value.trim());fd.append("format",document.getElementById("wq-comp-format").value);fd.append("town",document.getElementById("wq-comp-town").value.trim());try{const r=await fetch("/api/admin/matchcenter/competition",{method:"POST",headers:headers(),body:fd});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.detail||"Could not save competition");msg.textContent="Competition saved.";await loadCompetitionAdmin();if(window.refreshWqMatchOptions)await window.refreshWqMatchOptions();if(typeof loadInitialData==="function")await loadInitialData();}catch(e){msg.textContent=e.message;}};
+ document.querySelectorAll(".admin-subnav button").forEach(b=>{const old=b.getAttribute("onclick")||"";if(old.includes("pending-applications"))b.addEventListener("click",()=>loadPendingApplications());if(old.includes("manage-competitions"))b.addEventListener("click",()=>loadCompetitionAdmin());});
 });
 
+// Competition match editor: each competition owns its own fixtures and table logic.
+document.addEventListener("DOMContentLoaded",()=>{
+ const token=()=>localStorage.getItem("wq_token")||window.authToken||"";
+ const auth=()=>({Authorization:"Bearer "+token()});
+ const $=id=>document.getElementById(id);
+ async function fillMatchOptions(){
+  const [cr,br]=await Promise.all([fetch("/api/public/matchcenter"),fetch("/api/public/clubs")]);
+  if(!cr.ok||!br.ok)throw new Error("Could not load competitions or clubs.");
+  const comps=(await cr.json()).competitions||[],clubs=await br.json();
+  [$("wq-match-comp"),$("wq-edit-comp")].forEach(sel=>{if(!sel)return;const keep=sel.value;sel.replaceChildren();if(sel.id==="wq-edit-comp")sel.add(new Option("Create new competition",""));comps.forEach(c=>sel.add(new Option(c.name,c.id)));if(keep)sel.value=keep;});
+  [$("wq-match-home"),$("wq-match-away")].forEach(sel=>{if(!sel)return;sel.replaceChildren(new Option("Select club",""));clubs.forEach(c=>sel.add(new Option(`${c.name} (${c.code})`,c.id)));});
+  if(comps.length&&$("wq-match-comp")&&!$("wq-match-comp").value)$("wq-match-comp").value=comps[0].id;
+  if(comps.length&&$("wq-edit-comp")&&!$("wq-edit-comp").value){$("wq-comp-name").value="";$("wq-comp-format").value="group";$("wq-comp-town").value="Aliero";}
+  return comps;
+ }
+ window.refreshWqMatchOptions=fillMatchOptions;
+ window.resetWqMatchForm=function(){["wq-match-id","wq-match-hscore","wq-match-ascore","wq-match-hscorers","wq-match-ascorers"].forEach(id=>$(id).value="");$("wq-match-group").value="Group A";$("wq-match-status").value="UPCOMING";};
+ window.loadWqAdminMatches=async function(){const box=$("wq-match-list");if(!box)return;const cid=$("wq-match-comp").value;if(!cid){box.textContent="Create a competition first.";return;}box.textContent="Loading fixtures…";try{const r=await fetch(`/api/public/matchcenter?competition_id=${encodeURIComponent(cid)}`);const d=await r.json();if(!r.ok)throw new Error(d.detail||"Could not load fixtures");if(!d.matches?.length){box.textContent="No fixtures recorded for this competition yet.";return;}box.replaceChildren();d.matches.forEach(m=>{const row=document.createElement("div");row.className="match-card";const title=document.createElement("strong");title.textContent=`${m.home.name} ${m.home_score??"—"} : ${m.away_score??"—"} ${m.away.name}`;const meta=document.createElement("p");meta.className="muted";meta.textContent=`${m.match_date} · ${m.kickoff_time} · ${m.group_name} · ${m.status}`;const edit=document.createElement("button");edit.className="btn btn-sm btn-outline";edit.textContent="Edit fixture / result";edit.onclick=()=>{$("wq-match-id").value=m.id;$("wq-match-comp").value=cid;$("wq-match-group").value=m.group_name||"Group A";$("wq-match-home").value=m.home.id;$("wq-match-away").value=m.away.id;$("wq-match-date").value=m.match_date||"";$("wq-match-time").value=m.kickoff_time||"16:00";$("wq-match-status").value=m.status||"UPCOMING";$("wq-match-hscore").value=m.home_score??"";$("wq-match-ascore").value=m.away_score??"";$("wq-match-hscorers").value=(m.home_scorers||[]).join(", ");$("wq-match-ascorers").value=(m.away_scorers||[]).join(", ");$("wq-match-id").scrollIntoView({behavior:"smooth",block:"center"});};row.append(title,meta,edit);box.append(row);});}catch(e){box.textContent=e.message;}};
+ window.saveWqMatch=async function(){const msg=$("competition-admin-msg");const fd=new FormData();const fields={match_id:"wq-match-id",competition_id:"wq-match-comp",group_name:"wq-match-group",home_club_id:"wq-match-home",away_club_id:"wq-match-away",match_date:"wq-match-date",kickoff_time:"wq-match-time",status:"wq-match-status",home_score:"wq-match-hscore",away_score:"wq-match-ascore",home_scorers:"wq-match-hscorers",away_scorers:"wq-match-ascorers"};Object.entries(fields).forEach(([k,id])=>fd.append(k,$(id).value));try{const r=await fetch("/api/admin/matchcenter/match",{method:"POST",headers:auth(),body:fd});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.detail||"Could not save match");msg.textContent="Fixture / result saved.";window.resetWqMatchForm();await window.loadWqAdminMatches();}catch(e){msg.textContent=e.message;}};
+ $("wq-match-comp")?.addEventListener("change",window.loadWqAdminMatches);
+ $("wq-edit-comp")?.addEventListener("change",()=>{const sel=$("wq-edit-comp"),opt=sel.options[sel.selectedIndex];if(!sel.value){$("wq-comp-name").value="";$("wq-comp-format").value="group";$("wq-comp-town").value="Aliero";return;}fetch("/api/public/matchcenter").then(r=>r.json()).then(d=>{const c=(d.competitions||[]).find(x=>String(x.id)===sel.value);if(c){$("wq-comp-name").value=c.name;$("wq-comp-format").value=c.format;$("wq-comp-town").value=c.town||"Aliero";}});});
+ const compTab=document.querySelector("button[onclick*=manage-competitions]");compTab?.addEventListener("click",async()=>{try{await fillMatchOptions();await window.loadWqAdminMatches();}catch(e){if($("competition-admin-msg"))$("competition-admin-msg").textContent=e.message;}});
+ $("wq-match-comp")?.addEventListener("change",window.loadWqAdminMatches);
+});
