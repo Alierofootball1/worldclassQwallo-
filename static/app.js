@@ -7,12 +7,15 @@ function toggleMobileMenu() {
 }
 
 function showTab(tabName) {
+  const registerBox = document.getElementById('wq-register-page');
+  if (registerBox) registerBox.hidden = true;
   document.querySelectorAll('.section').forEach(sec => sec.classList.remove('active'));
   document.querySelectorAll('nav button').forEach(btn => btn.classList.remove('active'));
   const target = document.getElementById('tab-' + tabName);
   if (target) target.classList.add('active');
   const navBtn = document.getElementById('nav-' + tabName);
   if (navBtn) navBtn.classList.add('active');
+  document.querySelectorAll('.wq-bnav-btn').forEach(b => b.classList.toggle('active', b.dataset.bnav === tabName));
   document.getElementById('main-nav').classList.remove('open');
 
   if (tabName === 'players') loadPublicPlayers();
@@ -21,7 +24,6 @@ function showTab(tabName) {
   if (tabName === 'competitions') loadCompetitions();
   if (tabName === 'fixtures') loadStandingsAndMatches();
   if (tabName === 'news') loadNews();
-  if (tabName === 'archives') loadArchives();
   if (tabName === 'admin' && authToken) loadAdminDashboard();
 }
 
@@ -103,7 +105,6 @@ function renderClubs() {
           </div>
         </div>
         <p class="muted" style="margin-bottom:0.45rem;">${c.history ? c.history : 'Official historical profile pending verified documentation.'}</p>
-        ${c.achievements ? `<p style="font-size:0.82rem;margin-bottom:0.45rem;"><strong>Achievements:</strong> ${c.achievements}</p>` : ''}
         <div style="display:flex;justify-content:space-between;align-items:center;margin-top:0.5rem;padding-top:0.5rem;border-top:1px solid var(--border);font-size:0.8rem;">
           <span>Squad: <strong>${total}</strong> (Senior: ${c.senior_count ?? 0}, U17: ${c.u17_count ?? 0})</span>
           <button class="btn btn-sm btn-outline" onclick="filterClubPlayers(${c.id})">View Squad</button>
@@ -273,29 +274,6 @@ async function loadNews() {
   } catch (e) {}
 }
 
-async function loadArchives() {
-  try {
-    const res = await fetch('/api/public/archives');
-    const list = document.getElementById('archives-list');
-    if (!res.ok) return;
-    const items = await res.json();
-    if (!items.length) {
-      list.innerHTML = '<p class="muted">No historical archive entries recorded yet.</p>';
-      return;
-    }
-    list.innerHTML = items.map(a => `
-      <div class="stat-box gold" style="margin-bottom:0.8rem;">
-        <div style="display:flex;justify-content:space-between;align-items:center;">
-          <span class="lbl">${a.year_or_era} &bull; ${a.category}</span>
-          <span class="badge ${a.verification_status === 'Verified' ? 'badge-valid' : 'badge-warn'}">${a.verification_status}</span>
-        </div>
-        <div class="num" style="font-size:1.05rem;margin:0.2rem 0;">${a.title}</div>
-        <p class="muted">${a.details}</p>
-      </div>
-    `).join('');
-  } catch (e) {}
-}
-
 async function verifyPlayer(codeOverride) {
   const regNo = (codeOverride || document.getElementById('verify-input').value).trim().toUpperCase();
   const out = document.getElementById('verify-output');
@@ -417,7 +395,6 @@ async function registerClub() {
   fd.append('category_scope', document.getElementById('c-scope').value);
   fd.append('founded_year', document.getElementById('c-founded').value.trim() || 'Unverified');
   fd.append('history', document.getElementById('c-history').value.trim());
-  fd.append('achievements', document.getElementById('c-trophies').value.trim());
   const logoFile = document.getElementById('c-logo').files[0];
   if (logoFile) fd.append('logo', logoFile);
 
@@ -436,7 +413,7 @@ async function registerClub() {
     document.getElementById('c-name').value = '';
     document.getElementById('c-code').value = '';
     document.getElementById('c-history').value = '';
-    document.getElementById('c-trophies').value = '';
+
     await loadInitialData();
   } catch (e) {
     msg.innerHTML = '<div class="alert alert-err">Network error while saving club.</div>';
@@ -588,30 +565,6 @@ async function publishNews() {
   document.getElementById('n-title').value = '';
   document.getElementById('n-summary').value = '';
   loadNews();
-}
-
-async function addArchive() {
-  const msg = document.getElementById('arch-msg');
-  const fd = new FormData();
-  fd.append('title', document.getElementById('a-title').value.trim());
-  fd.append('year_or_era', document.getElementById('a-year').value.trim());
-  fd.append('verification_status', document.getElementById('a-verified').value);
-  fd.append('details', document.getElementById('a-details').value.trim());
-
-  const res = await fetch('/api/admin/archives', {
-    method: 'POST',
-    headers: { 'Authorization': 'Bearer ' + authToken },
-    body: fd
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    msg.innerHTML = `<div class="alert alert-err">${data.detail || 'Error saving archive'}</div>`;
-    return;
-  }
-  msg.innerHTML = `<div class="alert alert-ok">Saved Archive: ${data.title}</div>`;
-  document.getElementById('a-title').value = '';
-  document.getElementById('a-details').value = '';
-  loadArchives();
 }
 
 function downloadJsonBackup() {
@@ -845,7 +798,6 @@ document.addEventListener("DOMContentLoaded", function () {
         var scopeIn = document.createElement("input"); scopeIn.value = c.scope;
         var yearIn = document.createElement("input"); yearIn.value = c.founded_year || "Unverified";
         var histIn = document.createElement("textarea"); histIn.rows = 2; histIn.value = c.history || "";
-        var achIn = document.createElement("textarea"); achIn.rows = 2; achIn.value = c.achievements || "";
         var fileIn = document.createElement("input"); fileIn.type = "file"; fileIn.accept = "image/*";
 
         box.appendChild(makeField("Club Name", nameIn));
@@ -853,7 +805,6 @@ document.addEventListener("DOMContentLoaded", function () {
         box.appendChild(makeField("Category Scope (Senior / U17 / Both)", scopeIn));
         box.appendChild(makeField("Year Founded", yearIn));
         box.appendChild(makeField("Club History", histIn));
-        box.appendChild(makeField("Achievements", achIn));
         box.appendChild(makeField("Upload / Replace Official Club Logo", fileIn));
 
         var saveBtn = document.createElement("button");
@@ -866,7 +817,6 @@ document.addEventListener("DOMContentLoaded", function () {
           fd.append("category_scope", scopeIn.value);
           fd.append("founded_year", yearIn.value);
           fd.append("history", histIn.value);
-          fd.append("achievements", achIn.value);
           if (fileIn.files && fileIn.files[0]) fd.append("logo", fileIn.files[0]);
 
           var res = await fetch("/api/admin/clubs/" + c.id, { method: "PUT", headers: headers, body: fd });
@@ -1066,7 +1016,6 @@ document.addEventListener("DOMContentLoaded", function () {
         var scopeIn = document.createElement("input"); scopeIn.value = c.scope;
         var yearIn = document.createElement("input"); yearIn.value = c.founded_year || "Unverified";
         var histIn = document.createElement("textarea"); histIn.rows = 2; histIn.value = c.history || "";
-        var achIn = document.createElement("textarea"); achIn.rows = 2; achIn.value = c.achievements || "";
         var fileIn = document.createElement("input"); fileIn.type = "file"; fileIn.accept = "image/*";
 
         box.appendChild(makeField("Club Name", nameIn));
@@ -1074,7 +1023,6 @@ document.addEventListener("DOMContentLoaded", function () {
         box.appendChild(makeField("Category Scope (Senior / U17 / Both)", scopeIn));
         box.appendChild(makeField("Year Founded", yearIn));
         box.appendChild(makeField("Club History", histIn));
-        box.appendChild(makeField("Achievements", achIn));
         box.appendChild(makeField("Upload / Replace Official Club Logo", fileIn));
 
         var saveBtn = document.createElement("button");
@@ -1087,7 +1035,6 @@ document.addEventListener("DOMContentLoaded", function () {
           fd.append("category_scope", scopeIn.value);
           fd.append("founded_year", yearIn.value);
           fd.append("history", histIn.value);
-          fd.append("achievements", achIn.value);
           if (fileIn.files && fileIn.files[0]) fd.append("logo", fileIn.files[0]);
 
           var res = await fetch("/api/admin/clubs/" + c.id, { method: "PUT", headers: getAuthHeaders(), body: fd });
@@ -1572,14 +1519,12 @@ document.addEventListener("DOMContentLoaded", function () {
           var sc = document.createElement("input"); sc.value = c.scope || "Both";
           var yr = document.createElement("input"); yr.value = c.founded_year || "Unverified";
           var hi = document.createElement("textarea"); hi.rows = 2; hi.value = c.history || "";
-          var ac = document.createElement("textarea"); ac.rows = 2; ac.value = c.achievements || "";
           var lg = document.createElement("input"); lg.type = "file"; lg.accept = "image/*";
           addField(box, "Club Name", n);
           addField(box, "Club Code", cd);
           addField(box, "Category Scope (Senior / U17 / Both)", sc);
           addField(box, "Founded Year", yr);
           addField(box, "History", hi);
-          addField(box, "Achievements", ac);
           addField(box, "New Logo (optional)", lg);
           var sv = document.createElement("button");
           sv.type = "button";
@@ -1592,7 +1537,6 @@ document.addEventListener("DOMContentLoaded", function () {
             fd.append("category_scope", sc.value);
             fd.append("founded_year", yr.value);
             fd.append("history", hi.value);
-            fd.append("achievements", ac.value);
             if (lg.files && lg.files[0]) fd.append("logo", lg.files[0]);
             var r = await fetch("/api/admin/clubs/" + c.id, { method: "PUT", headers: authHdr(), body: fd });
             var d = await r.json().catch(function () { return {}; });
