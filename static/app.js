@@ -7,15 +7,12 @@ function toggleMobileMenu() {
 }
 
 function showTab(tabName) {
-  const registerBox = document.getElementById('wq-register-page');
-  if (registerBox) registerBox.hidden = true;
   document.querySelectorAll('.section').forEach(sec => sec.classList.remove('active'));
   document.querySelectorAll('nav button').forEach(btn => btn.classList.remove('active'));
   const target = document.getElementById('tab-' + tabName);
   if (target) target.classList.add('active');
   const navBtn = document.getElementById('nav-' + tabName);
   if (navBtn) navBtn.classList.add('active');
-  document.querySelectorAll('.wq-bnav-btn').forEach(b => b.classList.toggle('active', b.dataset.bnav === tabName));
   document.getElementById('main-nav').classList.remove('open');
 
   if (tabName === 'players') loadPublicPlayers();
@@ -24,6 +21,7 @@ function showTab(tabName) {
   if (tabName === 'competitions') loadCompetitions();
   if (tabName === 'fixtures') loadStandingsAndMatches();
   if (tabName === 'news') loadNews();
+  if (tabName === 'archives') loadArchives();
   if (tabName === 'admin' && authToken) loadAdminDashboard();
 }
 
@@ -31,7 +29,7 @@ function showAdminPanel(panelName) {
   document.querySelectorAll('.admin-panel').forEach(p => p.style.display = 'none');
   const target = document.getElementById('panel-' + panelName);
   if (target) target.style.display = 'block';
-  if (panelName === 'manage-matches') loadAdminMatches();
+  if (panelName === 'manage-matches') { loadAdminMatches(); loadAdminCompetitions(); }
   if (panelName === 'security-backups') loadAuditLogs();
 }
 
@@ -105,6 +103,7 @@ function renderClubs() {
           </div>
         </div>
         <p class="muted" style="margin-bottom:0.45rem;">${c.history ? c.history : 'Official historical profile pending verified documentation.'}</p>
+        ${c.achievements ? `<p style="font-size:0.82rem;margin-bottom:0.45rem;"><strong>Achievements:</strong> ${c.achievements}</p>` : ''}
         <div style="display:flex;justify-content:space-between;align-items:center;margin-top:0.5rem;padding-top:0.5rem;border-top:1px solid var(--border);font-size:0.8rem;">
           <span>Squad: <strong>${total}</strong> (Senior: ${c.senior_count ?? 0}, U17: ${c.u17_count ?? 0})</span>
           <button class="btn btn-sm btn-outline" onclick="filterClubPlayers(${c.id})">View Squad</button>
@@ -170,7 +169,7 @@ async function loadCompetitions() {
     });
 
     const grid = document.getElementById('competitions-grid');
-    grid.innerHTML = allCompetitions.map(c => `
+    if (grid) grid.innerHTML = allCompetitions.map(c => `
       <div class="stat-box gold">
         <div class="lbl">${c.format_type} &bull; ${c.status}</div>
         <div class="num" style="font-size:1.1rem;margin:0.2rem 0;">${c.name} (${c.season})</div>
@@ -178,6 +177,7 @@ async function loadCompetitions() {
         ${c.champion ? `<p style="font-size:0.82rem;margin-top:0.35rem;"><strong>Champion:</strong> ${c.champion}</p>` : ''}
       </div>
     `).join('');
+    if (authToken) loadAdminCompetitions();
   } catch (e) {}
 }
 
@@ -206,7 +206,23 @@ async function loadStandingsAndMatches() {
   if (!compId) return;
 
   try {
-    const sRes = await fetch('/api/public/standings/' + compId);
+    const mRes = await fetch('/api/public/matches?competition_id=' + compId);
+    const matches = mRes.ok ? await mRes.json() : [];
+    let groupSelect = document.getElementById('fixtures-group-select');
+    if (!groupSelect) {
+      groupSelect = document.createElement('select');
+      groupSelect.id = 'fixtures-group-select';
+      groupSelect.style.margin = '0.5rem 0';
+      document.getElementById('fixtures-comp-select').insertAdjacentElement('afterend', groupSelect);
+      groupSelect.addEventListener('change', loadStandingsAndMatches);
+    }
+    const groups = [...new Set(matches.map(m => (m.group_name || '').trim()).filter(Boolean))].sort();
+    const previousGroup = groupSelect.value;
+    groupSelect.innerHTML = '<option value="">All groups / League table</option>' + groups.map(g => `<option value="${g.replace(/"/g,'&quot;')}">${g}</option>`).join('');
+    if (groups.includes(previousGroup)) groupSelect.value = previousGroup;
+    groupSelect.style.display = groups.length ? 'block' : 'none';
+    const groupQuery = groupSelect.value ? '?group_name=' + encodeURIComponent(groupSelect.value) : '';
+    const sRes = await fetch('/api/public/standings/' + compId + groupQuery);
     const sBody = document.getElementById('standings-body');
     if (sRes.ok) {
       const rows = await sRes.json();
@@ -225,17 +241,15 @@ async function loadStandingsAndMatches() {
       }
     }
 
-    const mRes = await fetch('/api/public/matches?competition_id=' + compId);
     const mList = document.getElementById('matches-full-list');
     if (mRes.ok) {
-      const matches = await mRes.json();
       if (!matches.length) {
         mList.innerHTML = '<p class="muted">No fixtures scheduled yet for this competition.</p>';
       } else {
         mList.innerHTML = matches.map(m => `
           <div class="match-card">
             <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:0.4rem;">
-              <span style="font-size:0.78rem;font-weight:700;color:var(--navy);">${m.stage} &bull; ${m.match_date} (${m.kickoff_time}) &bull; ${m.venue}</span>
+              <span style="font-size:0.78rem;font-weight:700;color:var(--navy);">${m.stage}${m.group_name ? ' • ' + m.group_name : ''} &bull; ${m.match_date} (${m.kickoff_time}) &bull; ${m.venue}</span>
               <span class="badge ${m.status === 'LIVE' ? 'badge-live' : (m.status === 'COMPLETED' ? 'badge-valid' : 'badge-warn')}">${m.status}</span>
             </div>
             <div style="font-size:1.05rem;font-weight:800;margin:0.35rem 0;">
@@ -269,6 +283,29 @@ async function loadNews() {
         <div class="lbl">${n.category} &bull; ${n.published_at}</div>
         <div class="num" style="font-size:1.05rem;margin:0.2rem 0;">${n.title}</div>
         <p class="muted">${n.summary}</p>
+      </div>
+    `).join('');
+  } catch (e) {}
+}
+
+async function loadArchives() {
+  try {
+    const res = await fetch('/api/public/archives');
+    const list = document.getElementById('archives-list');
+    if (!res.ok) return;
+    const items = await res.json();
+    if (!items.length) {
+      list.innerHTML = '<p class="muted">No historical archive entries recorded yet.</p>';
+      return;
+    }
+    list.innerHTML = items.map(a => `
+      <div class="stat-box gold" style="margin-bottom:0.8rem;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <span class="lbl">${a.year_or_era} &bull; ${a.category}</span>
+          <span class="badge ${a.verification_status === 'Verified' ? 'badge-valid' : 'badge-warn'}">${a.verification_status}</span>
+        </div>
+        <div class="num" style="font-size:1.05rem;margin:0.2rem 0;">${a.title}</div>
+        <p class="muted">${a.details}</p>
       </div>
     `).join('');
   } catch (e) {}
@@ -395,6 +432,7 @@ async function registerClub() {
   fd.append('category_scope', document.getElementById('c-scope').value);
   fd.append('founded_year', document.getElementById('c-founded').value.trim() || 'Unverified');
   fd.append('history', document.getElementById('c-history').value.trim());
+  fd.append('achievements', document.getElementById('c-trophies').value.trim());
   const logoFile = document.getElementById('c-logo').files[0];
   if (logoFile) fd.append('logo', logoFile);
 
@@ -413,7 +451,7 @@ async function registerClub() {
     document.getElementById('c-name').value = '';
     document.getElementById('c-code').value = '';
     document.getElementById('c-history').value = '';
-
+    document.getElementById('c-trophies').value = '';
     await loadInitialData();
   } catch (e) {
     msg.innerHTML = '<div class="alert alert-err">Network error while saving club.</div>';
@@ -463,6 +501,7 @@ async function createMatch() {
   const fd = new FormData();
   fd.append('competition_id', document.getElementById('m-comp').value);
   fd.append('stage', document.getElementById('m-stage').value);
+  fd.append('group_name', document.getElementById('m-group') ? document.getElementById('m-group').value.trim() : '');
   fd.append('home_club_id', document.getElementById('m-home').value);
   fd.append('away_club_id', document.getElementById('m-away').value);
   fd.append('match_date', document.getElementById('m-date').value);
@@ -504,7 +543,7 @@ async function loadAdminMatches() {
     }
     box.innerHTML = matches.map(m => `
       <div class="match-card">
-        <strong>${m.competition_name} (${m.stage}) &mdash; ${m.match_date}</strong>
+        <strong>${m.competition_name} (${m.stage}${m.group_name ? " — " + m.group_name : ""}) &mdash; ${m.match_date}</strong>
         <div style="margin:0.35rem 0;">${m.home_club} vs ${m.away_club}</div>
         <div class="form-grid">
           <div>
@@ -513,13 +552,15 @@ async function loadAdminMatches() {
               <option value="SCHEDULED" ${m.status === 'SCHEDULED' ? 'selected' : ''}>SCHEDULED</option>
               <option value="LIVE" ${m.status === 'LIVE' ? 'selected' : ''}>LIVE</option>
               <option value="COMPLETED" ${m.status === 'COMPLETED' ? 'selected' : ''}>COMPLETED</option>
+              <option value="POSTPONED" ${m.status === 'POSTPONED' ? 'selected' : ''}>POSTPONED</option>
+              <option value="CANCELLED" ${m.status === 'CANCELLED' ? 'selected' : ''}>CANCELLED</option>
             </select>
           </div>
           <div><label>Home</label><input type="number" id="upd-hs-${m.id}" value="${m.home_score}" /></div>
           <div><label>Away</label><input type="number" id="upd-as-${m.id}" value="${m.away_score}" /></div>
           <div><label>Goalscorers</label><input type="text" id="upd-gs-${m.id}" value="${m.goalscorers || ''}" /></div>
         </div>
-        <button class="btn btn-sm btn-gold" style="margin-top:0.5rem;" onclick="updateMatchScore(${m.id})">Update Score</button>
+        <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-top:0.5rem;"><button class="btn btn-sm btn-gold" onclick="updateMatchScore(${m.id})">Update Score</button><button class="btn btn-sm btn-danger" onclick="deleteWorldclassMatch(${m.id})">Delete Match</button></div>
       </div>
     `).join('');
   } catch (e) {}
@@ -544,6 +585,135 @@ async function updateMatchScore(matchId) {
   }
 }
 
+
+// Competition and fixture administration uses the same records as public pages.
+function ensureWQMatchAdminControls() {
+  const panel = document.getElementById('panel-manage-matches');
+  if (!panel || document.getElementById('wq-competition-admin')) return;
+
+  const stageControl = document.getElementById('m-stage');
+  if (stageControl && !document.getElementById('m-group')) {
+    const wrap = document.createElement('div');
+    wrap.innerHTML = '<label for="m-group">Group (optional)</label><input id="m-group" type="text" maxlength="40" placeholder="e.g. Group A; leave blank for league/knockout">';
+    stageControl.parentElement.parentElement.insertAdjacentElement('afterend', wrap);
+  }
+
+  const manager = document.createElement('section');
+  manager.id = 'wq-competition-admin';
+  manager.className = 'card';
+  manager.style.marginBottom = '1rem';
+  manager.innerHTML = `
+    <h3>Competition Management</h3>
+    <p class="muted">Manage competitions used by public fixtures, results and standings.</p>
+    <div id="wq-comp-msg" aria-live="polite"></div>
+    <div class="form-grid">
+      <div><label>Competition name</label><input id="wq-comp-name" maxlength="120" placeholder="e.g. Aliero Champions League" required></div>
+      <div><label>Season</label><input id="wq-comp-season" maxlength="40" value="2026"></div>
+      <div><label>Format</label><select id="wq-comp-format"><option>League</option><option>Group</option><option>Knockout</option><option>Group + Knockout</option></select></div>
+      <div><label>Category</label><select id="wq-comp-category"><option>Senior</option><option>U17</option><option>U15</option><option>Women</option><option>Mixed</option></select></div>
+      <div><label>Status</label><select id="wq-comp-status"><option value="UPCOMING">Upcoming</option><option value="ONGOING">Ongoing</option><option value="COMPLETED">Completed</option></select></div>
+      <div><label>Champion (optional)</label><input id="wq-comp-champion" maxlength="120" placeholder="Champion club"></div>
+      <div style="grid-column:1/-1"><label>Description (optional)</label><textarea id="wq-comp-description" rows="2" placeholder="Short competition details"></textarea></div>
+    </div>
+    <input type="hidden" id="wq-comp-edit-id" value="">
+    <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.75rem"><button class="btn btn-gold" type="button" onclick="saveWorldclassCompetition()">Save Competition</button><button class="btn btn-sm" type="button" onclick="resetWorldclassCompetitionForm()">Clear Form</button></div>
+    <div id="wq-comp-list" style="margin-top:1rem"></div>`;
+  const matchSelect = document.getElementById('m-comp');
+  const insertionPoint = matchSelect ? (matchSelect.closest('form') || matchSelect.parentElement.parentElement) : null;
+  if (insertionPoint && insertionPoint.parentElement) insertionPoint.parentElement.insertBefore(manager, insertionPoint);
+  else panel.insertBefore(manager, panel.firstChild);
+}
+
+function resetWorldclassCompetitionForm() {
+  ['wq-comp-edit-id','wq-comp-name','wq-comp-champion','wq-comp-description'].forEach(id => {
+    const el = document.getElementById(id); if (el) el.value = '';
+  });
+  const defaults = {'wq-comp-season':'2026','wq-comp-format':'League','wq-comp-category':'Senior','wq-comp-status':'UPCOMING'};
+  Object.entries(defaults).forEach(([id,value]) => { const el=document.getElementById(id); if(el) el.value=value; });
+  const msg=document.getElementById('wq-comp-msg'); if(msg) msg.textContent='';
+}
+
+async function loadAdminCompetitions() {
+  ensureWQMatchAdminControls();
+  const list=document.getElementById('wq-comp-list');
+  if(!list || !authToken) return;
+  try {
+    const res=await fetch('/api/public/competitions');
+    if(!res.ok) { list.textContent='Could not load competitions.'; return; }
+    const comps=await res.json();
+    list.innerHTML=comps.length ? comps.map(c=>`
+      <div class="match-card" style="display:flex;justify-content:space-between;align-items:center;gap:.6rem;flex-wrap:wrap">
+        <div><strong>${c.name}</strong><div class="muted">${c.season} • ${c.format_type} • ${c.status}</div></div>
+        <div style="display:flex;gap:.4rem;flex-wrap:wrap">
+          <button class="btn btn-sm" onclick="editWorldclassCompetition(${c.id})">Edit</button>
+          <button class="btn btn-sm btn-danger" onclick="deleteWorldclassCompetition(${c.id})">Delete</button>
+        </div>
+      </div>`).join('') : '<p class="muted">No competitions have been created yet.</p>';
+  } catch(e) { list.textContent='Network error loading competitions.'; }
+}
+
+async function saveWorldclassCompetition() {
+  const msg=document.getElementById('wq-comp-msg');
+  const name=document.getElementById('wq-comp-name').value.trim();
+  if(!name) { msg.textContent='Enter a competition name.'; return; }
+  const fd=new FormData();
+  fd.append('name', name);
+  fd.append('season', document.getElementById('wq-comp-season').value.trim());
+  fd.append('format_type', document.getElementById('wq-comp-format').value);
+  fd.append('category', document.getElementById('wq-comp-category').value);
+  fd.append('status', document.getElementById('wq-comp-status').value);
+  fd.append('champion', document.getElementById('wq-comp-champion').value.trim());
+  fd.append('description', document.getElementById('wq-comp-description').value.trim());
+  const editId=document.getElementById('wq-comp-edit-id').value;
+  try {
+    const res=await fetch(editId?'/api/admin/competitions/'+editId:'/api/admin/competitions',{
+      method:editId?'PUT':'POST',
+      headers:{'Authorization':'Bearer '+(authToken||localStorage.getItem('wq_token')||'')},
+      body:fd
+    });
+    const data=await res.json();
+    if(!res.ok) { msg.textContent=data.detail||'Could not save competition.'; return; }
+    msg.textContent='Competition saved successfully.';
+    resetWorldclassCompetitionForm();
+    await loadCompetitions();
+    await loadAdminCompetitions();
+  } catch(e) { msg.textContent='Network error saving competition.'; }
+}
+
+async function editWorldclassCompetition(id) {
+  if (!allCompetitions.length) await loadCompetitions();
+  const c=allCompetitions.find(x=>String(x.id)===String(id));
+  if(!c) return;
+  document.getElementById('wq-comp-edit-id').value=c.id;
+  document.getElementById('wq-comp-name').value=c.name||'';
+  document.getElementById('wq-comp-season').value=c.season||'';
+  document.getElementById('wq-comp-format').value=c.format_type||'League';
+  document.getElementById('wq-comp-category').value=c.category||'Senior';
+  document.getElementById('wq-comp-status').value=c.status||'UPCOMING';
+  document.getElementById('wq-comp-champion').value=c.champion||'';
+  document.getElementById('wq-comp-description').value=c.description||'';
+  document.getElementById('wq-comp-name').focus();
+}
+
+async function deleteWorldclassCompetition(id) {
+  if(!confirm('Delete this competition? It can only be deleted when it has no fixtures.')) return;
+  const res=await fetch('/api/admin/competitions/'+id,{method:'DELETE',headers:{'Authorization':'Bearer '+(authToken||localStorage.getItem('wq_token')||'')}});
+  const data=await res.json();
+  const msg=document.getElementById('wq-comp-msg');
+  if(!res.ok) { msg.textContent=data.detail||'Could not delete competition.'; return; }
+  msg.textContent='Competition deleted.';
+  await loadCompetitions(); await loadAdminCompetitions();
+}
+
+async function deleteWorldclassMatch(id) {
+  if(!confirm('Delete this fixture/result permanently?')) return;
+  const res=await fetch('/api/admin/matches/'+id,{method:'DELETE',headers:{'Authorization':'Bearer '+(authToken||localStorage.getItem('wq_token')||'')}});
+  const data=await res.json();
+  if(!res.ok) { alert(data.detail||'Could not delete match.'); return; }
+  await loadAdminMatches(); await loadInitialData();
+}
+
+
 async function publishNews() {
   const msg = document.getElementById('news-msg');
   const fd = new FormData();
@@ -565,6 +735,30 @@ async function publishNews() {
   document.getElementById('n-title').value = '';
   document.getElementById('n-summary').value = '';
   loadNews();
+}
+
+async function addArchive() {
+  const msg = document.getElementById('arch-msg');
+  const fd = new FormData();
+  fd.append('title', document.getElementById('a-title').value.trim());
+  fd.append('year_or_era', document.getElementById('a-year').value.trim());
+  fd.append('verification_status', document.getElementById('a-verified').value);
+  fd.append('details', document.getElementById('a-details').value.trim());
+
+  const res = await fetch('/api/admin/archives', {
+    method: 'POST',
+    headers: { 'Authorization': 'Bearer ' + authToken },
+    body: fd
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    msg.innerHTML = `<div class="alert alert-err">${data.detail || 'Error saving archive'}</div>`;
+    return;
+  }
+  msg.innerHTML = `<div class="alert alert-ok">Saved Archive: ${data.title}</div>`;
+  document.getElementById('a-title').value = '';
+  document.getElementById('a-details').value = '';
+  loadArchives();
 }
 
 function downloadJsonBackup() {
@@ -798,6 +992,7 @@ document.addEventListener("DOMContentLoaded", function () {
         var scopeIn = document.createElement("input"); scopeIn.value = c.scope;
         var yearIn = document.createElement("input"); yearIn.value = c.founded_year || "Unverified";
         var histIn = document.createElement("textarea"); histIn.rows = 2; histIn.value = c.history || "";
+        var achIn = document.createElement("textarea"); achIn.rows = 2; achIn.value = c.achievements || "";
         var fileIn = document.createElement("input"); fileIn.type = "file"; fileIn.accept = "image/*";
 
         box.appendChild(makeField("Club Name", nameIn));
@@ -805,6 +1000,7 @@ document.addEventListener("DOMContentLoaded", function () {
         box.appendChild(makeField("Category Scope (Senior / U17 / Both)", scopeIn));
         box.appendChild(makeField("Year Founded", yearIn));
         box.appendChild(makeField("Club History", histIn));
+        box.appendChild(makeField("Achievements", achIn));
         box.appendChild(makeField("Upload / Replace Official Club Logo", fileIn));
 
         var saveBtn = document.createElement("button");
@@ -817,6 +1013,7 @@ document.addEventListener("DOMContentLoaded", function () {
           fd.append("category_scope", scopeIn.value);
           fd.append("founded_year", yearIn.value);
           fd.append("history", histIn.value);
+          fd.append("achievements", achIn.value);
           if (fileIn.files && fileIn.files[0]) fd.append("logo", fileIn.files[0]);
 
           var res = await fetch("/api/admin/clubs/" + c.id, { method: "PUT", headers: headers, body: fd });
@@ -1016,6 +1213,7 @@ document.addEventListener("DOMContentLoaded", function () {
         var scopeIn = document.createElement("input"); scopeIn.value = c.scope;
         var yearIn = document.createElement("input"); yearIn.value = c.founded_year || "Unverified";
         var histIn = document.createElement("textarea"); histIn.rows = 2; histIn.value = c.history || "";
+        var achIn = document.createElement("textarea"); achIn.rows = 2; achIn.value = c.achievements || "";
         var fileIn = document.createElement("input"); fileIn.type = "file"; fileIn.accept = "image/*";
 
         box.appendChild(makeField("Club Name", nameIn));
@@ -1023,6 +1221,7 @@ document.addEventListener("DOMContentLoaded", function () {
         box.appendChild(makeField("Category Scope (Senior / U17 / Both)", scopeIn));
         box.appendChild(makeField("Year Founded", yearIn));
         box.appendChild(makeField("Club History", histIn));
+        box.appendChild(makeField("Achievements", achIn));
         box.appendChild(makeField("Upload / Replace Official Club Logo", fileIn));
 
         var saveBtn = document.createElement("button");
@@ -1035,6 +1234,7 @@ document.addEventListener("DOMContentLoaded", function () {
           fd.append("category_scope", scopeIn.value);
           fd.append("founded_year", yearIn.value);
           fd.append("history", histIn.value);
+          fd.append("achievements", achIn.value);
           if (fileIn.files && fileIn.files[0]) fd.append("logo", fileIn.files[0]);
 
           var res = await fetch("/api/admin/clubs/" + c.id, { method: "PUT", headers: getAuthHeaders(), body: fd });
@@ -1519,12 +1719,14 @@ document.addEventListener("DOMContentLoaded", function () {
           var sc = document.createElement("input"); sc.value = c.scope || "Both";
           var yr = document.createElement("input"); yr.value = c.founded_year || "Unverified";
           var hi = document.createElement("textarea"); hi.rows = 2; hi.value = c.history || "";
+          var ac = document.createElement("textarea"); ac.rows = 2; ac.value = c.achievements || "";
           var lg = document.createElement("input"); lg.type = "file"; lg.accept = "image/*";
           addField(box, "Club Name", n);
           addField(box, "Club Code", cd);
           addField(box, "Category Scope (Senior / U17 / Both)", sc);
           addField(box, "Founded Year", yr);
           addField(box, "History", hi);
+          addField(box, "Achievements", ac);
           addField(box, "New Logo (optional)", lg);
           var sv = document.createElement("button");
           sv.type = "button";
@@ -1537,6 +1739,7 @@ document.addEventListener("DOMContentLoaded", function () {
             fd.append("category_scope", sc.value);
             fd.append("founded_year", yr.value);
             fd.append("history", hi.value);
+            fd.append("achievements", ac.value);
             if (lg.files && lg.files[0]) fd.append("logo", lg.files[0]);
             var r = await fetch("/api/admin/clubs/" + c.id, { method: "PUT", headers: authHdr(), body: fd });
             var d = await r.json().catch(function () { return {}; });
@@ -1920,3 +2123,6 @@ document.addEventListener("DOMContentLoaded", function () {
     }
   });
 });
+
+
+document.addEventListener('DOMContentLoaded', function () { ensureWQMatchAdminControls(); });
