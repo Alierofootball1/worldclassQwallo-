@@ -21,7 +21,7 @@ from sqlalchemy.orm import sessionmaker, declarative_base, relationship, Session
 
 from pdf_cards import build_afa_id_pdf
 
-PUBLIC_SITE_URL = os.getenv("PUBLIC_SITE_URL", "https://onrender.com").rstrip("/")
+PUBLIC_SITE_URL = os.getenv("PUBLIC_SITE_URL", "https://worldclassqwallo.onrender.com").rstrip("/")
 SQLALCHEMY_DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./alierofootball.db")
 if SQLALCHEMY_DATABASE_URL.startswith("postgres://"):
     SQLALCHEMY_DATABASE_URL = SQLALCHEMY_DATABASE_URL.replace("postgres://", "postgresql://", 1)
@@ -319,7 +319,8 @@ def log_audit(db: Session, actor: str, action: str, target: str, details: str = 
     
 
 @app.get("/health", include_in_schema=False)
-def health_check():
+def health_check(db: Session = Depends(get_db)):
+    db.execute(text("SELECT 1"))
     return {"status": "ok"}
 
 @app.get("/robots.txt", include_in_schema=False)
@@ -328,7 +329,7 @@ def robots_txt():
 
 @app.get("/sitemap.xml", include_in_schema=False)
 def sitemap_xml():
-    xml = f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://sitemaps.org"><url><loc>{PUBLIC_SITE_URL}/</loc><changefreq>daily</changefreq><priority>1.0</priority></url></urlset>'
+    xml = f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>{PUBLIC_SITE_URL}/</loc><changefreq>daily</changefreq><priority>1.0</priority></url></urlset>'
     return Response(content=xml, media_type="application/xml")
 
 @app.post("/api/auth/login")
@@ -613,48 +614,116 @@ def download_afa_player_card(player_id: int, token: str = Query(...), db: Sessio
 @app.get("/api/public/competitions")
 def public_competitions(db: Session = Depends(get_db)):
     return [
-        {"id": c.id, "name": c.name, "season": c.season, "format_type": c.format_type, "category": c.category, "status": c.status, "champion": c.champion, "description": c.description}
-        for c in db.query(Competition).order_by(Competition.id.asc()).all()
+        {"id": c.id, "name": c.name, "season": c.season, "format_type": c.format_type,
+         "category": c.category, "status": c.status, "champion": c.champion, "description": c.description}
+        for c in db.query(Competition).order_by(Competition.id.desc()).all()
     ]
 
+@app.post("/api/admin/competitions")
+def admin_create_competition(
+    name: str = Form(...), season: str = Form("2026"), format_type: str = Form("League"),
+    category: str = Form("Senior"), status: str = Form("UPCOMING"), champion: str = Form(""),
+    description: str = Form(""), user: User = Depends(get_current_user), db: Session = Depends(get_db),
+):
+    require_roles(user, ["Super Administrator", "Competition Administrator"])
+    name = name.strip()
+    if not name or len(name) > 120:
+        raise HTTPException(status_code=400, detail="Competition name is required (maximum 120 characters).")
+    if db.query(Competition).filter(Competition.name.ilike(name)).first():
+        raise HTTPException(status_code=409, detail="A competition with this name already exists.")
+    if format_type not in {"League", "Group", "Knockout", "Group + Knockout"}:
+        raise HTTPException(status_code=400, detail="Choose League, Group, Knockout or Group + Knockout format.")
+    comp = Competition(name=name, season=season.strip()[:40], format_type=format_type,
+                       category=category.strip()[:20], status=status.strip().upper()[:20],
+                       champion=champion.strip()[:120], description=description.strip())
+    db.add(comp); db.commit(); db.refresh(comp)
+    log_audit(db, user.username, "CREATE_COMPETITION", f"Competition #{comp.id}", comp.name)
+    return {"id": comp.id, "name": comp.name}
+
+@app.put("/api/admin/competitions/{competition_id}")
+def admin_update_competition(
+    competition_id: int, name: str = Form(...), season: str = Form("2026"), format_type: str = Form("League"),
+    category: str = Form("Senior"), status: str = Form("UPCOMING"), champion: str = Form(""),
+    description: str = Form(""), user: User = Depends(get_current_user), db: Session = Depends(get_db),
+):
+    require_roles(user, ["Super Administrator", "Competition Administrator"])
+    comp = db.query(Competition).filter(Competition.id == competition_id).first()
+    if not comp:
+        raise HTTPException(status_code=404, detail="Competition not found.")
+    name = name.strip()
+    if not name or len(name) > 120:
+        raise HTTPException(status_code=400, detail="Competition name is required (maximum 120 characters).")
+    duplicate = db.query(Competition).filter(Competition.name.ilike(name), Competition.id != competition_id).first()
+    if duplicate:
+        raise HTTPException(status_code=409, detail="Another competition already uses this name.")
+    if format_type not in {"League", "Group", "Knockout", "Group + Knockout"}:
+        raise HTTPException(status_code=400, detail="Invalid competition format.")
+    comp.name=name; comp.season=season.strip()[:40]; comp.format_type=format_type
+    comp.category=category.strip()[:20]; comp.status=status.strip().upper()[:20]
+    comp.champion=champion.strip()[:120]; comp.description=description.strip()
+    db.commit()
+    log_audit(db, user.username, "UPDATE_COMPETITION", f"Competition #{comp.id}", comp.name)
+    return {"id": comp.id, "name": comp.name}
+
+@app.delete("/api/admin/competitions/{competition_id}")
+def admin_delete_competition(competition_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    require_roles(user, ["Super Administrator", "Competition Administrator"])
+    comp = db.query(Competition).filter(Competition.id == competition_id).first()
+    if not comp:
+        raise HTTPException(status_code=404, detail="Competition not found.")
+    match_count = db.query(Match).filter(Match.competition_id == competition_id).count()
+    if match_count:
+        raise HTTPException(status_code=409, detail=f"This competition has {match_count} match(es). Delete or move those matches first. No records were changed.")
+    name = comp.name
+    db.delete(comp); db.commit()
+    log_audit(db, user.username, "DELETE_COMPETITION", f"Competition #{competition_id}", name)
+    return {"deleted": True, "id": competition_id}
+
 @app.get("/api/public/matches")
-def public_matches(competition_id: Optional[int] = Query(None), status: Optional[str] = Query(None), db: Session = Depends(get_db)):
+def public_matches(competition_id: Optional[int] = Query(None), status: Optional[str] = Query(None), group_name: Optional[str] = Query(None), db: Session = Depends(get_db)):
     query = db.query(Match)
     if competition_id:
         query = query.filter(Match.competition_id == competition_id)
     if status:
         query = query.filter(Match.status == status.strip().upper())
+    if group_name:
+        query = query.filter(Match.group_name == group_name.strip())
     return [
-        {
-            "id": m.id, "competition_id": m.competition_id, "competition_name": m.competition.name if m.competition else "-",
-            "stage": m.stage, "home_club_id": m.home_club_id, "home_club": m.home_club.name if m.home_club else "-",
-            "away_club_id": m.away_club_id, "away_club": m.away_club.name if m.away_club else "-",
-            "match_date": m.match_date, "kickoff_time": m.kickoff_time, "venue": m.venue,
-            "status": m.status, "home_score": m.home_score, "away_score": m.away_score,
-            "goalscorers": m.goalscorers, "match_report": m.match_report,
-        }
-        for m in query.order_by(Match.id.desc()).all()
+        {"id": m.id, "competition_id": m.competition_id, "competition_name": m.competition.name if m.competition else "-",
+         "stage": m.stage, "group_name": m.group_name or "", "home_club_id": m.home_club_id,
+         "home_club": m.home_club.name if m.home_club else "-", "away_club_id": m.away_club_id,
+         "away_club": m.away_club.name if m.away_club else "-", "match_date": m.match_date,
+         "kickoff_time": m.kickoff_time, "venue": m.venue, "status": m.status,
+         "home_score": m.home_score, "away_score": m.away_score,
+         "goalscorers": m.goalscorers, "match_report": m.match_report}
+        for m in query.order_by(Match.match_date.asc(), Match.kickoff_time.asc(), Match.id.asc()).all()
     ]
 
 @app.post("/api/admin/matches")
 def admin_create_match(
-    competition_id: int = Form(...), stage: str = Form("League Match"), home_club_id: int = Form(...), away_club_id: int = Form(...),
-    match_date: str = Form(...), kickoff_time: str = Form("16:00"), status: str = Form("SCHEDULED"),
+    competition_id: int = Form(...), stage: str = Form("League Match"), group_name: str = Form(""),
+    home_club_id: int = Form(...), away_club_id: int = Form(...), match_date: str = Form(...),
+    kickoff_time: str = Form("16:00"), venue: str = Form("Main Stadium"), status: str = Form("SCHEDULED"),
     home_score: int = Form(0), away_score: int = Form(0), goalscorers: str = Form(""), match_report: str = Form(""),
     user: User = Depends(get_current_user), db: Session = Depends(get_db),
 ):
     require_roles(user, ["Super Administrator", "Competition Administrator"])
-    if home_club_id == away_club_id:
-        raise HTTPException(status_code=400, detail="Home and Away clubs must be different.")
-    m = Match(
-        competition_id=competition_id, stage=stage.strip(), home_club_id=home_club_id, away_club_id=away_club_id,
-        match_date=match_date.strip(), kickoff_time=kickoff_time.strip(), status=status.strip().upper(),
-        home_score=home_score, away_score=away_score, goalscorers=goalscorers.strip(), match_report=match_report.strip(),
-    )
-    db.add(m)
-    db.commit()
-    db.refresh(m)
-    log_audit(db, user.username, "CREATE_MATCH", f"Match #{m.id}", f"Status: {m.status}")
+    comp = db.query(Competition).filter(Competition.id == competition_id).first()
+    home = db.query(Club).filter(Club.id == home_club_id).first()
+    away = db.query(Club).filter(Club.id == away_club_id).first()
+    if not comp: raise HTTPException(status_code=400, detail="Choose a valid competition.")
+    if not home or not away: raise HTTPException(status_code=400, detail="Choose two valid clubs.")
+    if home_club_id == away_club_id: raise HTTPException(status_code=400, detail="Home and Away clubs must be different.")
+    if home_score < 0 or away_score < 0: raise HTTPException(status_code=400, detail="Scores cannot be negative.")
+    status = status.strip().upper()
+    if status not in {"SCHEDULED", "LIVE", "COMPLETED", "POSTPONED", "CANCELLED"}:
+        raise HTTPException(status_code=400, detail="Invalid match status.")
+    m = Match(competition_id=competition_id, stage=stage.strip()[:40], group_name=group_name.strip()[:40],
+              home_club_id=home_club_id, away_club_id=away_club_id, match_date=match_date.strip()[:20],
+              kickoff_time=kickoff_time.strip()[:15], venue=venue.strip()[:100], status=status,
+              home_score=home_score, away_score=away_score, goalscorers=goalscorers.strip(), match_report=match_report.strip())
+    db.add(m); db.commit(); db.refresh(m)
+    log_audit(db, user.username, "CREATE_MATCH", f"Match #{m.id}", f"{home.name} vs {away.name} — {comp.name}")
     return {"id": m.id, "status": m.status}
 
 @app.put("/api/admin/matches/{match_id}")
@@ -664,41 +733,50 @@ def admin_update_match(
 ):
     require_roles(user, ["Super Administrator", "Competition Administrator"])
     m = db.query(Match).filter(Match.id == match_id).first()
-    if not m:
-        raise HTTPException(status_code=404, detail="Match not found.")
-    m.status = status.strip().upper()
-    m.home_score = home_score
-    m.away_score = away_score
-    if goalscorers.strip():
-        m.goalscorers = goalscorers.strip()
-    if match_report.strip():
-        m.match_report = match_report.strip()
+    if not m: raise HTTPException(status_code=404, detail="Match not found.")
+    status = status.strip().upper()
+    if status not in {"SCHEDULED", "LIVE", "COMPLETED", "POSTPONED", "CANCELLED"}:
+        raise HTTPException(status_code=400, detail="Invalid match status.")
+    if home_score < 0 or away_score < 0: raise HTTPException(status_code=400, detail="Scores cannot be negative.")
+    m.status=status; m.home_score=home_score; m.away_score=away_score
+    m.goalscorers=goalscorers.strip(); m.match_report=match_report.strip()
     db.commit()
-    log_audit(db, user.username, "UPDATE_SCORE", f"Match #{m.id}", f"{m.status}: {m.home_score}-{m.away_score}")
+    log_audit(db, user.username, "UPDATE_MATCH", f"Match #{m.id}", f"{m.status}: {m.home_score}-{m.away_score}")
     return {"id": m.id, "status": m.status}
 
+@app.delete("/api/admin/matches/{match_id}")
+def admin_delete_match(match_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    require_roles(user, ["Super Administrator", "Competition Administrator"])
+    m = db.query(Match).filter(Match.id == match_id).first()
+    if not m: raise HTTPException(status_code=404, detail="Match not found.")
+    label = f"{m.home_club.name if m.home_club else 'Home'} vs {m.away_club.name if m.away_club else 'Away'}"
+    db.delete(m); db.commit()
+    log_audit(db, user.username, "DELETE_MATCH", f"Match #{match_id}", label)
+    return {"deleted": True, "id": match_id}
+
 @app.get("/api/public/standings/{competition_id}")
-def competition_standings(competition_id: int, db: Session = Depends(get_db)):
-    matches = db.query(Match).filter(Match.competition_id == competition_id, Match.status == "COMPLETED", Match.stage.in_(["League Match", "Group Stage"])).all()
+def competition_standings(competition_id: int, group_name: Optional[str] = Query(None), db: Session = Depends(get_db)):
+    query = db.query(Match).filter(Match.competition_id == competition_id, Match.status == "COMPLETED")
+    query = query.filter(Match.stage.in_(["League Match", "Group Stage", "League", "Group"]))
+    if group_name:
+        query = query.filter(Match.group_name == group_name.strip())
+    matches = query.all()
     table = {}
     def ensure(c):
         if c.id not in table:
             table[c.id] = {"club_id": c.id, "club_name": c.name, "code": c.code, "p": 0, "w": 0, "d": 0, "l": 0, "gf": 0, "ga": 0, "gd": 0, "pts": 0}
     for m in matches:
-        if not m.home_club or not m.away_club:
-            continue
+        if not m.home_club or not m.away_club: continue
         ensure(m.home_club); ensure(m.away_club)
         h, a = table[m.home_club.id], table[m.away_club.id]
-        h["p"] += 1; a["p"] += 1; h["gf"] += m.home_score; h["ga"] += m.away_score; a["gf"] += m.away_score; a["ga"] += m.home_score
-        if m.home_score > m.away_score:
-            h["w"] += 1; h["pts"] += 3; a["l"] += 1
-        elif m.home_score < m.away_score:
-            a["w"] += 1; a["pts"] += 3; h["l"] += 1
-        else:
-            h["d"] += 1; a["d"] += 1; h["pts"] += 1; a["pts"] += 1
+        hs, aws = m.home_score or 0, m.away_score or 0
+        h["p"] += 1; a["p"] += 1; h["gf"] += hs; h["ga"] += aws
+        a["gf"] += aws; a["ga"] += hs
+        if hs > aws: h["w"] += 1; h["pts"] += 3; a["l"] += 1
+        elif hs < aws: a["w"] += 1; a["pts"] += 3; h["l"] += 1
+        else: h["d"] += 1; a["d"] += 1; h["pts"] += 1; a["pts"] += 1
     rows = list(table.values())
-    for r in rows:
-        r["gd"] = r["gf"] - r["ga"]
+    for r in rows: r["gd"] = r["gf"] - r["ga"]
     rows.sort(key=lambda x: (x["pts"], x["gd"], x["gf"]), reverse=True)
     return rows
 
@@ -917,7 +995,7 @@ def print_player_id_card(reg_number: str, db: Session = Depends(get_db)):
     if not p:
         raise HTTPException(status_code=404, detail="Player not found")
     club_name = p.club.name if p.club else "Unattached"
-    site = os.getenv("PUBLIC_SITE_URL", "https://onrender.com").rstrip("/")
+    site = PUBLIC_SITE_URL
     qr = qrcode.QRCode(version=1, box_size=6, border=1)
     qr.add_data(f"{site}/?verify={clean_reg}")
     qr.make(fit=True)
@@ -1402,12 +1480,15 @@ async def admin_save_match(
     ensure_matchcenter_tables(db)
     form = await request.form()
     mid = str(form.get("match_id") or "").strip()
-    cid = int(form.get("competition_id") or 1)
+    try:
+        cid = int(form.get("competition_id") or 0)
+        hid = int(form.get("home_club_id") or 0)
+        aid = int(form.get("away_club_id") or 0)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Competition and both clubs must be selected.")
     grp = str(form.get("group_name") or "Group A").strip()
     mdate = str(form.get("match_date") or str(date.today())).strip()
     mtime = str(form.get("kickoff_time") or "4:00 PM").strip()
-    hid = int(form.get("home_club_id") or 0)
-    aid = int(form.get("away_club_id") or 0)
     hs_raw = str(form.get("home_score") or "").strip()
     as_raw = str(form.get("away_score") or "").strip()
     hs = int(hs_raw) if hs_raw.isdigit() else None
@@ -1426,8 +1507,12 @@ async def admin_save_match(
         raise HTTPException(status_code=400, detail="One of the selected clubs does not exist.")
     if not mdate:
         raise HTTPException(status_code=400, detail="Match date is required.")
+    if hs is not None and hs < 0 or ascore is not None and ascore < 0:
+        raise HTTPException(status_code=400, detail="Scores cannot be negative.")
     if st == "FT" and (hs is None or ascore is None):
         raise HTTPException(status_code=400, detail="Enter both scores before marking a match full-time.")
+    if not grp:
+        grp = "League"
     if mid.isdigit():
         result = db.execute(
             text("""
@@ -1453,7 +1538,32 @@ async def admin_save_match(
             {"cid":cid,"grp":grp,"md":mdate,"mt":mtime,"hid":hid,"aid":aid,"hs":hs,"ascore":ascore,"hsc":hsc,"asc":asc,"st":st},
         )
     db.commit()
-    return {"saved": True}
+    if mid.isdigit():
+        saved_id = int(mid)
+        action = "UPDATE_MATCH"
+    else:
+        saved_id = db.execute(text("SELECT MAX(id) FROM wq_matches")).scalar()
+        action = "CREATE_MATCH"
+    log_audit(db, user.username, action, f"Match #{saved_id}", f"{st}: {hs if hs is not None else '-'}-{ascore if ascore is not None else '-'}")
+    return {"saved": True, "id": saved_id}
+
+
+@app.delete("/api/admin/matchcenter/match/{match_id}")
+def delete_matchcenter_match(
+    match_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    require_roles(user, ["Super Administrator", "Competition Administrator"])
+    ensure_matchcenter_tables(db)
+    result = db.execute(text("DELETE FROM wq_matches WHERE id = :i"), {"i": match_id})
+    if result.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Match not found.")
+    db.commit()
+    log_audit(db, user.username, "DELETE_MATCH", f"Match #{match_id}", "Deleted match-centre fixture")
+    return {"deleted": True, "id": match_id}
+
+
 def ensure_news_table(db: Session):
     id_pk = "SERIAL PRIMARY KEY" if db.bind.dialect.name == "postgresql" else "INTEGER PRIMARY KEY AUTOINCREMENT"
     db.execute(text(f"""
@@ -1519,43 +1629,68 @@ async def save_competition(
     fmt = str(form.get("format") or "group").strip().lower()
     town = str(form.get("town") or "Aliero").strip()
     if fmt not in ("group", "league"):
-        fmt = "group"
+        raise HTTPException(status_code=400, detail="Competition format must be group or league.")
     if not name:
         raise HTTPException(status_code=400, detail="Competition name is required.")
+    if len(name) > 120 or len(town) > 60:
+        raise HTTPException(status_code=400, detail="Competition name or town is too long.")
+    duplicate = db.execute(
+        text("SELECT id FROM wq_competitions WHERE lower(name) = lower(:n) AND id != :i"),
+        {"n": name, "i": int(cid) if cid.isdigit() else -1},
+    ).fetchone()
+    if duplicate:
+        raise HTTPException(status_code=409, detail="A competition with this name already exists.")
     if cid.isdigit():
-        db.execute(
+        result = db.execute(
             text("UPDATE wq_competitions SET name = :n, format = :f, town = :t WHERE id = :i"),
             {"n": name, "f": fmt, "t": town, "i": int(cid)},
         )
+        if result.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Competition not found.")
+        saved_id = int(cid)
+        action = "UPDATE_COMPETITION"
     else:
         db.execute(
             text("INSERT INTO wq_competitions (name, format, town) VALUES (:n, :f, :t)"),
             {"n": name, "f": fmt, "t": town},
         )
+        saved_id = db.execute(
+            text("SELECT id FROM wq_competitions WHERE name = :n"),
+            {"n": name},
+        ).scalar()
+        action = "CREATE_COMPETITION"
     db.commit()
-    return {"saved": True}
+    log_audit(db, user.username, action, f"Competition #{saved_id}", name)
+    return {"saved": True, "id": saved_id}
 
-@app.get("/health", include_in_schema=False)
-def health_check(db: Session = Depends(get_db)):
-    db.execute(text("SELECT 1"))
-    return {"status": "ok"}
 
-@app.get("/robots.txt", include_in_schema=False)
-def robots_txt():
-    site = "https://WorldclassQwallo.onrender.com"
-    return Response(content=f"User-agent: *\nAllow: /\nSitemap: {site}/sitemap.xml\n", media_type="text/plain")
-
-@app.get("/sitemap.xml", include_in_schema=False)
-def sitemap_xml():
-    ns = "http://www." + "sitemaps.org/schemas/sitemap/0.9"
-    site = "https://WorldclassQwallo.onrender.com"
-    xml = (
-        '<?xml version="1.0" encoding="UTF-8"?>\n'
-        f'<urlset xmlns="{ns}">'
-        f'<url><loc>{site}/</loc><changefreq>daily</changefreq><priority>1.0</priority></url>'
-        '</urlset>'
-    )
-    return Response(content=xml, media_type="application/xml")
+@app.delete("/api/admin/matchcenter/competition/{competition_id}")
+def delete_matchcenter_competition(
+    competition_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    require_roles(user, ["Super Administrator", "Competition Administrator"])
+    ensure_matchcenter_tables(db)
+    exists = db.execute(
+        text("SELECT id, name FROM wq_competitions WHERE id = :i"),
+        {"i": competition_id},
+    ).fetchone()
+    if not exists:
+        raise HTTPException(status_code=404, detail="Competition not found.")
+    match_count = db.execute(
+        text("SELECT COUNT(*) FROM wq_matches WHERE competition_id = :i"),
+        {"i": competition_id},
+    ).scalar() or 0
+    if match_count:
+        raise HTTPException(
+            status_code=409,
+            detail=f"This competition has {match_count} match(es). Delete or move its matches before deleting the competition.",
+        )
+    db.execute(text("DELETE FROM wq_competitions WHERE id = :i"), {"i": competition_id})
+    db.commit()
+    log_audit(db, user.username, "DELETE_COMPETITION", f"Competition #{competition_id}", exists[1])
+    return {"deleted": True, "id": competition_id}
 
 SOCIAL_ITEMS = [
     ("wq-fb", "Facebook", "SOCIAL_FB"),
