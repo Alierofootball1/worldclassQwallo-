@@ -75,7 +75,9 @@
     .muted { color:var(--muted); font-size:0.88rem; }
     .admin-subnav { display:flex; gap:0.45rem; flex-wrap:wrap; margin-bottom:1rem; }
   </style>
-</head>
+<style>
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{overflow-x:hidden}main{width:min(100% - 24px,1200px);margin:0 auto}.section{scroll-margin-top:90px}.form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.form-grid>*{min-width:0}input,select,textarea,button{font:inherit;max-width:100%}button,a{touch-action:manipulation}.admin-subnav{position:sticky;top:68px;z-index:20;background:#fff;padding:8px;border-radius:12px;box-shadow:0 4px 12px #0b1f3a12}.table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}table{min-width:620px}@media(max-width:700px){header{padding:10px 12px}.nav-wrap{align-items:center}.brand{max-width:calc(100% - 64px)}.menu-toggle{display:inline-flex}nav{display:none;width:100%;flex-direction:column;gap:4px;padding:8px 0}nav.open{display:flex}nav button{width:100%;text-align:left;padding:12px;border-radius:9px;font-size:.92rem}.form-grid{grid-template-columns:1fr}.card{padding:14px!important;margin:10px 0}.section{padding:10px 0}.admin-subnav{top:58px;overflow-x:auto;flex-wrap:nowrap;white-space:nowrap}.admin-subnav button{flex:0 0 auto}.wq-bottom-nav{height:calc(64px + env(safe-area-inset-bottom));padding-bottom:env(safe-area-inset-bottom)}body{padding-bottom:calc(80px + env(safe-area-inset-bottom))}h1{font-size:1.45rem}h2{font-size:1.2rem}.table-wrap table{font-size:.78rem}}
+</style></head>
 <body>
 
 <header>
@@ -95,7 +97,7 @@
       <button id="nav-competitions" onclick="showTab('competitions')">Competitions</button>
       <button id="nav-fixtures" onclick="showTab('fixtures')">Fixtures &amp; Results</button>
       <button id="nav-news" onclick="showTab('news')">News</button>
-      <button id="nav-archives" onclick="showTab('archives')">Archives</button>
+      <button id="wq-menu-register" type="button">Register</button>
       <button id="nav-verify" onclick="showTab('verify')">Verify Player ID</button>
       <button id="nav-about" onclick="showTab('about')">About</button>
       <button id="nav-contact" onclick="showTab('contact')">Contact</button>
@@ -187,13 +189,6 @@
     </div>
   </section>
 
-  <section id="tab-archives" class="section">
-    <div class="card">
-      <h2>Archives</h2>
-      <div id="archives-list"><p class="muted">Loading archives...</p></div>
-    </div>
-  </section>
-
   <section id="tab-verify" class="section">
     <div class="card" style="max-width:520px;margin:auto;">
       <h2>Verify Player ID</h2>
@@ -241,8 +236,10 @@
         <button class="btn btn-sm" onclick="showAdminPanel('reg-players')">+ Register Player</button>
         <button class="btn btn-sm btn-gold" onclick="showAdminPanel('reg-clubs')">+ Register Club</button>
         <button class="btn btn-sm" onclick="showAdminPanel('manage-matches')">Fixtures &amp; Live Scores</button>
-        <button class="btn btn-sm btn-gold" onclick="showAdminPanel('manage-news')">News &amp; Archives</button>
+        <button class="btn btn-sm btn-gold" onclick="showAdminPanel('manage-news')">News</button>
         <button class="btn btn-sm btn-outline" onclick="showAdminPanel('manage-players')">Players &amp; ID Cards</button>
+        <button class="btn btn-sm btn-outline" onclick="showAdminPanel('pending-applications')">Applications <span id="pending-count"></span></button>
+        <button class="btn btn-sm btn-outline" onclick="showAdminPanel('manage-competitions')">Competitions</button>
         <button class="btn btn-sm btn-outline" onclick="showAdminPanel('security-backups')">Roles, Security &amp; Backup</button>
       </div>
 
@@ -274,7 +271,6 @@
         </div>
         <div class="form-grid" style="margin-top:0.75rem;">
           <div><label>Club History</label><textarea id="c-history" rows="2"></textarea></div>
-          <div><label>Achievements &amp; Trophies</label><textarea id="c-trophies" rows="2"></textarea></div>
         </div>
         <button class="btn" style="margin-top:0.85rem;" onclick="registerClub()">Save Football Club</button>
       </div>
@@ -308,22 +304,45 @@
         <div id="news-msg"></div>
         <div class="form-grid">
           <div><label>Headline *</label><input type="text" id="n-title" /></div>
-          <div><label>Category</label><select id="n-cat"><option value="Competition Update">Competition Update</option><option value="Match Report">Match Report</option><option value="Club Announcement">Club Announcement</option><option value="Transfer Record">Transfer Record</option><option value="Player Achievement">Player Achievement</option></select></div>
+          <div><label>Category</label><select id="n-cat"><option value="Competition Update">Competition Update</option><option value="Match Report">Match Report</option><option value="Club Announcement">Club Announcement</option><option value="Transfer Record">Transfer Record</option></select></div>
         </div>
         <div style="margin-top:0.65rem;"><label>Article Summary *</label><textarea id="n-summary" rows="3"></textarea></div>
         <button class="btn" style="margin-top:0.75rem;" onclick="publishNews()">Publish News</button>
-        <hr style="margin:1.25rem 0;border:none;border-top:1px solid var(--border);" />
-        <h3>Add Archive Record</h3>
-        <div id="arch-msg"></div>
-        <div class="form-grid">
-          <div><label>Archive Title *</label><input type="text" id="a-title" /></div>
-          <div><label>Year / Era *</label><input type="text" id="a-year" /></div>
-          <div><label>Verification Status *</label><select id="a-verified"><option value="Verified">Verified</option><option value="Unverified">Unverified</option></select></div>
-        </div>
-        <div style="margin-top:0.65rem;"><label>Historical Details *</label><textarea id="a-details" rows="2"></textarea></div>
-        <button class="btn btn-gold" style="margin-top:0.75rem;" onclick="addArchive()">Save Archive</button>
       </div>
 
+
+      <div id="panel-pending-applications" class="card admin-panel" style="display:none;">
+        <h3>Pending Registration Applications</h3><div id="pending-applications-list">Sign in to view pending applications.</div>
+      </div>
+      <div id="panel-manage-competitions" class="card admin-panel" style="display:none;">
+        <h3>Competition Setup &amp; Editing</h3><div id="competition-admin-msg" role="status"></div>
+        <div class="form-grid">
+          <div><label>Existing Competition</label><select id="wq-edit-comp"><option value="">Create new competition</option></select></div>
+          <div><label>Competition Name *</label><input id="wq-comp-name" maxlength="120" placeholder="e.g. Aliero Premier League" /></div>
+          <div><label>Competition Format *</label><select id="wq-comp-format"><option value="group">Group Stage + Knockout</option><option value="league">League Table</option></select></div>
+          <div><label>Town / Area</label><input id="wq-comp-town" value="Aliero" /></div>
+        </div>
+        <p class="muted">Group format keeps separate tables for each group. League format combines all teams into one table. Changing format does not delete fixtures or results.</p>
+        <button class="btn btn-gold" type="button" onclick="saveWqCompetition()">Save Competition</button>
+        <hr style="margin:18px 0;border:0;border-top:1px solid var(--border)">
+        <h3>Fixtures, Groups &amp; Results</h3>
+        <div class="form-grid">
+          <div><label>Competition *</label><select id="wq-match-comp"></select></div>
+          <div><label>Group / Stage</label><input id="wq-match-group" value="Group A" placeholder="Group A, Group B, Semi-final" /></div>
+          <div><label>Home Club *</label><select id="wq-match-home"></select></div>
+          <div><label>Away Club *</label><select id="wq-match-away"></select></div>
+          <div><label>Date *</label><input id="wq-match-date" type="date" /></div>
+          <div><label>Kick-off</label><input id="wq-match-time" value="16:00" /></div>
+          <div><label>Status</label><select id="wq-match-status"><option value="UPCOMING">Upcoming</option><option value="LIVE">Live</option><option value="HT">Half-time</option><option value="FT">Full-time</option><option value="POSTPONED">Postponed</option><option value="CANCELLED">Cancelled</option></select></div>
+          <div><label>Home score</label><input id="wq-match-hscore" type="number" min="0" placeholder="—" /></div>
+          <div><label>Away score</label><input id="wq-match-ascore" type="number" min="0" placeholder="—" /></div>
+          <div><label>Home scorers</label><input id="wq-match-hscorers" /></div>
+          <div><label>Away scorers</label><input id="wq-match-ascorers" /></div>
+        </div>
+        <input type="hidden" id="wq-match-id" />
+        <div style="display:flex;gap:8px;margin:12px 0;flex-wrap:wrap"><button class="btn btn-gold" type="button" onclick="saveWqMatch()">Save Fixture / Result</button><button class="btn btn-outline" type="button" onclick="resetWqMatchForm()">Clear</button></div>
+        <div id="wq-match-list">Select a competition to view its fixtures.</div>
+      </div>
       <div id="panel-manage-players" class="card admin-panel">
         <h3>Registered Players &amp; ID Cards</h3>
         <div class="table-wrap">
