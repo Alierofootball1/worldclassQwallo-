@@ -1001,6 +1001,56 @@ async def admin_edit_player(
     db.commit()
     log_audit(db, user.username, "EDIT_PLAYER", p.registration_number, f"Updated {p.full_name} ({p.status})")
     return {"id": p.id, "reg_number": p.registration_number}
+
+
+@app.delete("/api/admin/clubs/{club_id}")
+def admin_delete_club(club_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    require_roles(user, ["Super Administrator", "Registration Administrator"])
+    club = db.query(Club).filter(Club.id == club_id).first()
+    if not club:
+        raise HTTPException(status_code=404, detail="Club not found")
+    blockers = []
+    if db.query(Player).filter(Player.club_id == club_id).count(): blockers.append("registered players")
+    if db.query(Match).filter((Match.home_club_id == club_id) | (Match.away_club_id == club_id)).count(): blockers.append("match history")
+    if db.query(User).filter(User.club_id == club_id).count(): blockers.append("administrator accounts")
+    try:
+        if inspect(engine).has_table("wq_matches"):
+            count = db.execute(text("SELECT COUNT(*) FROM wq_matches WHERE home_club_id=:i OR away_club_id=:i"), {"i": club_id}).scalar()
+            if count: blockers.append("Match Centre history")
+    except Exception:
+        pass
+    if blockers:
+        raise HTTPException(status_code=409, detail="Cannot delete this club because it is linked to " + ", ".join(blockers) + ". Transfer or resolve those records first.")
+    name, code = club.name, club.code
+    db.delete(club)
+    db.commit()
+    log_audit(db, user.username, "DELETE_CLUB", code, f"Deleted club {name}")
+    return {"success": True, "message": f"{name} deleted successfully"}
+
+
+@app.delete("/api/admin/players/{player_id}")
+def admin_delete_player(player_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    require_roles(user, ["Super Administrator", "Registration Administrator"])
+    player = db.query(Player).filter(Player.id == player_id).first()
+    if not player:
+        raise HTTPException(status_code=404, detail="Player not found")
+    blockers = []
+    if db.query(PlayerHistory).filter(PlayerHistory.player_id == player_id).count(): blockers.append("player history")
+    try:
+        if inspect(engine).has_table("wq_match_player_stats"):
+            count = db.execute(text("SELECT COUNT(*) FROM wq_match_player_stats WHERE player_id=:i"), {"i": player_id}).scalar()
+            if count: blockers.append("recorded match statistics")
+    except Exception:
+        pass
+    if blockers:
+        raise HTTPException(status_code=409, detail="Cannot delete this player because they have " + ", ".join(blockers) + ". Preserve the player's history or resolve those records first.")
+    reg, name = player.registration_number, player.full_name
+    db.delete(player)
+    db.commit()
+    log_audit(db, user.username, "DELETE_PLAYER", reg, f"Deleted player {name}")
+    return {"success": True, "message": f"{name} deleted successfully"}
+
+
 @app.get("/api/public/stats/leaders")
 def get_stat_leaders(db: Session = Depends(get_db)):
     # Leaderboards are derived only from completed Match Centre results.
