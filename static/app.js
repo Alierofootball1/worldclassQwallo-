@@ -1,6 +1,5 @@
 let authToken = localStorage.getItem('wq_token') || '';
 let allClubs = [];
-let allCompetitions = [];
 
 function toggleMobileMenu() {
   document.getElementById('main-nav').classList.toggle('open');
@@ -21,7 +20,6 @@ function showTab(tabName) {
   if (tabName === 'competitions') loadCompetitions();
   if (tabName === 'fixtures') loadStandingsAndMatches();
   if (tabName === 'news') loadNews();
-  if (tabName === 'archives') loadArchives();
   if (tabName === 'admin' && authToken) loadAdminDashboard();
 }
 
@@ -29,7 +27,6 @@ function showAdminPanel(panelName) {
   document.querySelectorAll('.admin-panel').forEach(p => p.style.display = 'none');
   const target = document.getElementById('panel-' + panelName);
   if (target) target.style.display = 'block';
-  if (panelName === 'manage-matches') { loadAdminMatches(); loadAdminCompetitions(); }
   if (panelName === 'security-backups') loadAuditLogs();
 }
 
@@ -152,163 +149,42 @@ async function loadPublicPlayers() {
   } catch (e) {}
 }
 
-async function loadCompetitions() {
-  try {
-    const res = await fetch('/api/public/competitions');
-    if (!res.ok) return;
-    allCompetitions = await res.json();
-
-    const fSelect = document.getElementById('fixtures-comp-select');
-    const mSelect = document.getElementById('m-comp');
-    if (fSelect) fSelect.innerHTML = '';
-    if (mSelect) mSelect.innerHTML = '';
-
-    allCompetitions.forEach(c => {
-      if (fSelect) fSelect.innerHTML += `<option value="${c.id}">${c.name} (${c.season})</option>`;
-      if (mSelect) mSelect.innerHTML += `<option value="${c.id}">${c.name} (${c.season})</option>`;
-    });
-
-    const grid = document.getElementById('competitions-grid');
-    if (grid) grid.innerHTML = allCompetitions.map(c => `
-      <div class="stat-box gold">
-        <div class="lbl">${c.format_type} &bull; ${c.status}</div>
-        <div class="num" style="font-size:1.1rem;margin:0.2rem 0;">${c.name} (${c.season})</div>
-        <p class="muted">${c.description || ''}</p>
-        ${c.champion ? `<p style="font-size:0.82rem;margin-top:0.35rem;"><strong>Champion:</strong> ${c.champion}</p>` : ''}
-      </div>
-    `).join('');
-    if (authToken) loadAdminCompetitions();
-  } catch (e) {}
-}
-
-async function loadLiveMatches() {
-  try {
-    const res = await fetch('/api/public/matches?status=LIVE');
-    const box = document.getElementById('live-matches-container');
-    if (!res.ok) return;
-    const matches = await res.json();
-    if (!matches.length) {
-      box.innerHTML = '<div class="alert alert-ok">No matches are currently live. Check Fixtures &amp; Results for upcoming kick-off times.</div>';
-      return;
-    }
-    box.innerHTML = matches.map(m => `
-      <div class="match-card" style="border-left:4px solid var(--danger);">
-        <div style="font-size:0.76rem;font-weight:700;color:var(--danger);">${m.competition_name} &bull; ${m.stage} &bull; LIVE</div>
-        <div style="font-size:1.15rem;font-weight:800;margin:0.35rem 0;">${m.home_club} ${m.home_score} - ${m.away_score} ${m.away_club}</div>
-        ${m.goalscorers ? `<div class="muted">Goalscorers: ${m.goalscorers}</div>` : ''}
-      </div>
-    `).join('');
-  } catch (e) {}
-}
-
-async function loadStandingsAndMatches() {
-  const compId = document.getElementById('fixtures-comp-select').value;
-  if (!compId) return;
-
-  try {
-    const mRes = await fetch('/api/public/matches?competition_id=' + compId);
-    const matches = mRes.ok ? await mRes.json() : [];
-    let groupSelect = document.getElementById('fixtures-group-select');
-    if (!groupSelect) {
-      groupSelect = document.createElement('select');
-      groupSelect.id = 'fixtures-group-select';
-      groupSelect.style.margin = '0.5rem 0';
-      document.getElementById('fixtures-comp-select').insertAdjacentElement('afterend', groupSelect);
-      groupSelect.addEventListener('change', loadStandingsAndMatches);
-    }
-    const groups = [...new Set(matches.map(m => (m.group_name || '').trim()).filter(Boolean))].sort();
-    const previousGroup = groupSelect.value;
-    groupSelect.innerHTML = '<option value="">All groups / League table</option>' + groups.map(g => `<option value="${g.replace(/"/g,'&quot;')}">${g}</option>`).join('');
-    if (groups.includes(previousGroup)) groupSelect.value = previousGroup;
-    groupSelect.style.display = groups.length ? 'block' : 'none';
-    const groupQuery = groupSelect.value ? '?group_name=' + encodeURIComponent(groupSelect.value) : '';
-    const sRes = await fetch('/api/public/standings/' + compId + groupQuery);
-    const sBody = document.getElementById('standings-body');
-    if (sRes.ok) {
-      const rows = await sRes.json();
-      if (!rows.length) {
-        sBody.innerHTML = '<tr><td colspan="10" class="muted">No completed league/group matches yet for this competition.</td></tr>';
-      } else {
-        sBody.innerHTML = rows.map((r, i) => `
-          <tr>
-            <td><strong>${i + 1}</strong></td>
-            <td><strong>${r.club_name}</strong></td>
-            <td>${r.p}</td><td>${r.w}</td><td>${r.d}</td><td>${r.l}</td>
-            <td>${r.gf}</td><td>${r.ga}</td><td>${r.gd}</td>
-            <td><strong>${r.pts}</strong></td>
-          </tr>
-        `).join('');
-      }
-    }
-
-    const mList = document.getElementById('matches-full-list');
-    if (mRes.ok) {
-      if (!matches.length) {
-        mList.innerHTML = '<p class="muted">No fixtures scheduled yet for this competition.</p>';
-      } else {
-        mList.innerHTML = matches.map(m => `
-          <div class="match-card">
-            <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:0.4rem;">
-              <span style="font-size:0.78rem;font-weight:700;color:var(--navy);">${m.stage}${m.group_name ? ' • ' + m.group_name : ''} &bull; ${m.match_date} (${m.kickoff_time}) &bull; ${m.venue}</span>
-              <span class="badge ${m.status === 'LIVE' ? 'badge-live' : (m.status === 'COMPLETED' ? 'badge-valid' : 'badge-warn')}">${m.status}</span>
-            </div>
-            <div style="font-size:1.05rem;font-weight:800;margin:0.35rem 0;">
-              ${m.home_club} ${m.status === 'SCHEDULED' ? 'vs' : m.home_score + ' - ' + m.away_score} ${m.away_club}
-            </div>
-            ${m.goalscorers ? `<div class="muted">Goalscorers: ${m.goalscorers}</div>` : ''}
-            ${m.match_report ? `<div class="muted" style="margin-top:0.2rem;">Report: ${m.match_report}</div>` : ''}
-          </div>
-        `).join('');
-      }
-    }
-  } catch (e) {}
-}
-
 async function loadNews() {
+  const list = document.getElementById("news-list");
+  if (!list) return;
+  list.textContent = "Loading news…";
   try {
-    const res = await fetch('/api/public/news');
-    if (!res.ok) return;
+    const res = await fetch("/api/public/news");
+    if (!res.ok) throw new Error("News could not be loaded. Please refresh the page.");
     const posts = await res.json();
-    const list = document.getElementById('news-list');
-    const preview = document.getElementById('home-news-preview');
-    if (!posts.length) {
-      list.innerHTML = '<p class="muted">No news articles published yet.</p>';
+    list.replaceChildren();
+    if (!Array.isArray(posts) || !posts.length) {
+      const empty = document.createElement("p");
+      empty.className = "muted";
+      empty.textContent = "No news articles published yet.";
+      list.appendChild(empty);
       return;
     }
-    if (preview) {
-      preview.innerHTML = `<strong>${posts[0].title}</strong><p style="margin-top:0.25rem;">${posts[0].summary}</p>`;
-    }
-    list.innerHTML = posts.map(n => `
-      <div class="stat-box" style="margin-bottom:0.8rem;">
-        <div class="lbl">${n.category} &bull; ${n.published_at}</div>
-        <div class="num" style="font-size:1.05rem;margin:0.2rem 0;">${n.title}</div>
-        <p class="muted">${n.summary}</p>
-      </div>
-    `).join('');
-  } catch (e) {}
-}
-
-async function loadArchives() {
-  try {
-    const res = await fetch('/api/public/archives');
-    const list = document.getElementById('archives-list');
-    if (!res.ok) return;
-    const items = await res.json();
-    if (!items.length) {
-      list.innerHTML = '<p class="muted">No historical archive entries recorded yet.</p>';
-      return;
-    }
-    list.innerHTML = items.map(a => `
-      <div class="stat-box gold" style="margin-bottom:0.8rem;">
-        <div style="display:flex;justify-content:space-between;align-items:center;">
-          <span class="lbl">${a.year_or_era} &bull; ${a.category}</span>
-          <span class="badge ${a.verification_status === 'Verified' ? 'badge-valid' : 'badge-warn'}">${a.verification_status}</span>
-        </div>
-        <div class="num" style="font-size:1.05rem;margin:0.2rem 0;">${a.title}</div>
-        <p class="muted">${a.details}</p>
-      </div>
-    `).join('');
-  } catch (e) {}
+    posts.forEach(function (post) {
+      const card = document.createElement("article");
+      card.className = "stat-box";
+      card.style.marginBottom = "0.8rem";
+      const meta = document.createElement("div");
+      meta.className = "lbl";
+      meta.textContent = [post.category, post.published_at].filter(Boolean).join(" · ");
+      const title = document.createElement("h3");
+      title.className = "num";
+      title.style.cssText = "font-size:1.05rem;margin:0.2rem 0;";
+      title.textContent = post.title || "Untitled article";
+      const summary = document.createElement("p");
+      summary.className = "muted";
+      summary.textContent = post.summary || "";
+      card.append(meta, title, summary);
+      list.appendChild(card);
+    });
+  } catch (error) {
+    list.textContent = error.message || "News could not be loaded.";
+  }
 }
 
 async function verifyPlayer(codeOverride) {
@@ -432,7 +308,6 @@ async function registerClub() {
   fd.append('category_scope', document.getElementById('c-scope').value);
   fd.append('founded_year', document.getElementById('c-founded').value.trim() || 'Unverified');
   fd.append('history', document.getElementById('c-history').value.trim());
-  fd.append('achievements', document.getElementById('c-trophies').value.trim());
   const logoFile = document.getElementById('c-logo').files[0];
   if (logoFile) fd.append('logo', logoFile);
 
@@ -451,7 +326,6 @@ async function registerClub() {
     document.getElementById('c-name').value = '';
     document.getElementById('c-code').value = '';
     document.getElementById('c-history').value = '';
-    document.getElementById('c-trophies').value = '';
     await loadInitialData();
   } catch (e) {
     msg.innerHTML = '<div class="alert alert-err">Network error while saving club.</div>';
@@ -496,224 +370,6 @@ async function registerPlayer() {
 }
 
 
-async function createMatch() {
-  const msg = document.getElementById('match-msg');
-  const fd = new FormData();
-  fd.append('competition_id', document.getElementById('m-comp').value);
-  fd.append('stage', document.getElementById('m-stage').value);
-  fd.append('group_name', document.getElementById('m-group') ? document.getElementById('m-group').value.trim() : '');
-  fd.append('home_club_id', document.getElementById('m-home').value);
-  fd.append('away_club_id', document.getElementById('m-away').value);
-  fd.append('match_date', document.getElementById('m-date').value);
-  fd.append('kickoff_time', document.getElementById('m-time').value);
-  fd.append('status', document.getElementById('m-status').value);
-  fd.append('home_score', document.getElementById('m-hscore').value);
-  fd.append('away_score', document.getElementById('m-ascore').value);
-  fd.append('goalscorers', document.getElementById('m-scorers').value);
-  fd.append('match_report', document.getElementById('m-report').value);
-
-  try {
-    const res = await fetch('/api/admin/matches', {
-      method: 'POST',
-      headers: { 'Authorization': 'Bearer ' + authToken },
-      body: fd
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      msg.innerHTML = `<div class="alert alert-err">${data.detail || 'Failed to save match'}</div>`;
-      return;
-    }
-    msg.innerHTML = `<div class="alert alert-ok">Match #${data.id} saved (${data.status})!</div>`;
-    loadAdminMatches();
-    loadInitialData();
-  } catch (e) {
-    msg.innerHTML = '<div class="alert alert-err">Network error saving match.</div>';
-  }
-}
-
-async function loadAdminMatches() {
-  try {
-    const res = await fetch('/api/public/matches');
-    const box = document.getElementById('admin-matches-list');
-    if (!res.ok) return;
-    const matches = await res.json();
-    if (!matches.length) {
-      box.innerHTML = '<p class="muted">No fixtures recorded yet.</p>';
-      return;
-    }
-    box.innerHTML = matches.map(m => `
-      <div class="match-card">
-        <strong>${m.competition_name} (${m.stage}${m.group_name ? " — " + m.group_name : ""}) &mdash; ${m.match_date}</strong>
-        <div style="margin:0.35rem 0;">${m.home_club} vs ${m.away_club}</div>
-        <div class="form-grid">
-          <div>
-            <label>Status</label>
-            <select id="upd-st-${m.id}">
-              <option value="SCHEDULED" ${m.status === 'SCHEDULED' ? 'selected' : ''}>SCHEDULED</option>
-              <option value="LIVE" ${m.status === 'LIVE' ? 'selected' : ''}>LIVE</option>
-              <option value="COMPLETED" ${m.status === 'COMPLETED' ? 'selected' : ''}>COMPLETED</option>
-              <option value="POSTPONED" ${m.status === 'POSTPONED' ? 'selected' : ''}>POSTPONED</option>
-              <option value="CANCELLED" ${m.status === 'CANCELLED' ? 'selected' : ''}>CANCELLED</option>
-            </select>
-          </div>
-          <div><label>Home</label><input type="number" id="upd-hs-${m.id}" value="${m.home_score}" /></div>
-          <div><label>Away</label><input type="number" id="upd-as-${m.id}" value="${m.away_score}" /></div>
-          <div><label>Goalscorers</label><input type="text" id="upd-gs-${m.id}" value="${m.goalscorers || ''}" /></div>
-        </div>
-        <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-top:0.5rem;"><button class="btn btn-sm btn-gold" onclick="updateMatchScore(${m.id})">Update Score</button><button class="btn btn-sm btn-danger" onclick="deleteWorldclassMatch(${m.id})">Delete Match</button></div>
-      </div>
-    `).join('');
-  } catch (e) {}
-}
-
-async function updateMatchScore(matchId) {
-  const fd = new FormData();
-  fd.append('status', document.getElementById('upd-st-' + matchId).value);
-  fd.append('home_score', document.getElementById('upd-hs-' + matchId).value);
-  fd.append('away_score', document.getElementById('upd-as-' + matchId).value);
-  fd.append('goalscorers', document.getElementById('upd-gs-' + matchId).value);
-
-  const res = await fetch('/api/admin/matches/' + matchId, {
-    method: 'PUT',
-    headers: { 'Authorization': 'Bearer ' + authToken },
-    body: fd
-  });
-  if (res.ok) {
-    alert('Match score updated!');
-    loadAdminMatches();
-    loadInitialData();
-  }
-}
-
-
-// Competition and fixture administration uses the same records as public pages.
-function ensureWQMatchAdminControls() {
-  const panel = document.getElementById('panel-manage-matches');
-  if (!panel || document.getElementById('wq-competition-admin')) return;
-
-  const stageControl = document.getElementById('m-stage');
-  if (stageControl && !document.getElementById('m-group')) {
-    const wrap = document.createElement('div');
-    wrap.innerHTML = '<label for="m-group">Group (optional)</label><input id="m-group" type="text" maxlength="40" placeholder="e.g. Group A; leave blank for league/knockout">';
-    stageControl.parentElement.parentElement.insertAdjacentElement('afterend', wrap);
-  }
-
-  const manager = document.createElement('section');
-  manager.id = 'wq-competition-admin';
-  manager.className = 'card';
-  manager.style.marginBottom = '1rem';
-  manager.innerHTML = `
-    <h3>Competition Management</h3>
-    <p class="muted">Manage competitions used by public fixtures, results and standings.</p>
-    <div id="wq-comp-msg" aria-live="polite"></div>
-    <div class="form-grid">
-      <div><label>Competition name</label><input id="wq-comp-name" maxlength="120" placeholder="e.g. Aliero Champions League" required></div>
-      <div><label>Season</label><input id="wq-comp-season" maxlength="40" value="2026"></div>
-      <div><label>Format</label><select id="wq-comp-format"><option>League</option><option>Group</option><option>Knockout</option><option>Group + Knockout</option></select></div>
-      <div><label>Category</label><select id="wq-comp-category"><option>Senior</option><option>U17</option><option>U15</option><option>Women</option><option>Mixed</option></select></div>
-      <div><label>Status</label><select id="wq-comp-status"><option value="UPCOMING">Upcoming</option><option value="ONGOING">Ongoing</option><option value="COMPLETED">Completed</option></select></div>
-      <div><label>Champion (optional)</label><input id="wq-comp-champion" maxlength="120" placeholder="Champion club"></div>
-      <div style="grid-column:1/-1"><label>Description (optional)</label><textarea id="wq-comp-description" rows="2" placeholder="Short competition details"></textarea></div>
-    </div>
-    <input type="hidden" id="wq-comp-edit-id" value="">
-    <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.75rem"><button class="btn btn-gold" type="button" onclick="saveWorldclassCompetition()">Save Competition</button><button class="btn btn-sm" type="button" onclick="resetWorldclassCompetitionForm()">Clear Form</button></div>
-    <div id="wq-comp-list" style="margin-top:1rem"></div>`;
-  const matchSelect = document.getElementById('m-comp');
-  const insertionPoint = matchSelect ? (matchSelect.closest('form') || matchSelect.parentElement.parentElement) : null;
-  if (insertionPoint && insertionPoint.parentElement) insertionPoint.parentElement.insertBefore(manager, insertionPoint);
-  else panel.insertBefore(manager, panel.firstChild);
-}
-
-function resetWorldclassCompetitionForm() {
-  ['wq-comp-edit-id','wq-comp-name','wq-comp-champion','wq-comp-description'].forEach(id => {
-    const el = document.getElementById(id); if (el) el.value = '';
-  });
-  const defaults = {'wq-comp-season':'2026','wq-comp-format':'League','wq-comp-category':'Senior','wq-comp-status':'UPCOMING'};
-  Object.entries(defaults).forEach(([id,value]) => { const el=document.getElementById(id); if(el) el.value=value; });
-  const msg=document.getElementById('wq-comp-msg'); if(msg) msg.textContent='';
-}
-
-async function loadAdminCompetitions() {
-  ensureWQMatchAdminControls();
-  const list=document.getElementById('wq-comp-list');
-  if(!list || !authToken) return;
-  try {
-    const res=await fetch('/api/public/competitions');
-    if(!res.ok) { list.textContent='Could not load competitions.'; return; }
-    const comps=await res.json();
-    list.innerHTML=comps.length ? comps.map(c=>`
-      <div class="match-card" style="display:flex;justify-content:space-between;align-items:center;gap:.6rem;flex-wrap:wrap">
-        <div><strong>${c.name}</strong><div class="muted">${c.season} • ${c.format_type} • ${c.status}</div></div>
-        <div style="display:flex;gap:.4rem;flex-wrap:wrap">
-          <button class="btn btn-sm" onclick="editWorldclassCompetition(${c.id})">Edit</button>
-          <button class="btn btn-sm btn-danger" onclick="deleteWorldclassCompetition(${c.id})">Delete</button>
-        </div>
-      </div>`).join('') : '<p class="muted">No competitions have been created yet.</p>';
-  } catch(e) { list.textContent='Network error loading competitions.'; }
-}
-
-async function saveWorldclassCompetition() {
-  const msg=document.getElementById('wq-comp-msg');
-  const name=document.getElementById('wq-comp-name').value.trim();
-  if(!name) { msg.textContent='Enter a competition name.'; return; }
-  const fd=new FormData();
-  fd.append('name', name);
-  fd.append('season', document.getElementById('wq-comp-season').value.trim());
-  fd.append('format_type', document.getElementById('wq-comp-format').value);
-  fd.append('category', document.getElementById('wq-comp-category').value);
-  fd.append('status', document.getElementById('wq-comp-status').value);
-  fd.append('champion', document.getElementById('wq-comp-champion').value.trim());
-  fd.append('description', document.getElementById('wq-comp-description').value.trim());
-  const editId=document.getElementById('wq-comp-edit-id').value;
-  try {
-    const res=await fetch(editId?'/api/admin/competitions/'+editId:'/api/admin/competitions',{
-      method:editId?'PUT':'POST',
-      headers:{'Authorization':'Bearer '+(authToken||localStorage.getItem('wq_token')||'')},
-      body:fd
-    });
-    const data=await res.json();
-    if(!res.ok) { msg.textContent=data.detail||'Could not save competition.'; return; }
-    msg.textContent='Competition saved successfully.';
-    resetWorldclassCompetitionForm();
-    await loadCompetitions();
-    await loadAdminCompetitions();
-  } catch(e) { msg.textContent='Network error saving competition.'; }
-}
-
-async function editWorldclassCompetition(id) {
-  if (!allCompetitions.length) await loadCompetitions();
-  const c=allCompetitions.find(x=>String(x.id)===String(id));
-  if(!c) return;
-  document.getElementById('wq-comp-edit-id').value=c.id;
-  document.getElementById('wq-comp-name').value=c.name||'';
-  document.getElementById('wq-comp-season').value=c.season||'';
-  document.getElementById('wq-comp-format').value=c.format_type||'League';
-  document.getElementById('wq-comp-category').value=c.category||'Senior';
-  document.getElementById('wq-comp-status').value=c.status||'UPCOMING';
-  document.getElementById('wq-comp-champion').value=c.champion||'';
-  document.getElementById('wq-comp-description').value=c.description||'';
-  document.getElementById('wq-comp-name').focus();
-}
-
-async function deleteWorldclassCompetition(id) {
-  if(!confirm('Delete this competition? It can only be deleted when it has no fixtures.')) return;
-  const res=await fetch('/api/admin/competitions/'+id,{method:'DELETE',headers:{'Authorization':'Bearer '+(authToken||localStorage.getItem('wq_token')||'')}});
-  const data=await res.json();
-  const msg=document.getElementById('wq-comp-msg');
-  if(!res.ok) { msg.textContent=data.detail||'Could not delete competition.'; return; }
-  msg.textContent='Competition deleted.';
-  await loadCompetitions(); await loadAdminCompetitions();
-}
-
-async function deleteWorldclassMatch(id) {
-  if(!confirm('Delete this fixture/result permanently?')) return;
-  const res=await fetch('/api/admin/matches/'+id,{method:'DELETE',headers:{'Authorization':'Bearer '+(authToken||localStorage.getItem('wq_token')||'')}});
-  const data=await res.json();
-  if(!res.ok) { alert(data.detail||'Could not delete match.'); return; }
-  await loadAdminMatches(); await loadInitialData();
-}
-
-
 async function publishNews() {
   const msg = document.getElementById('news-msg');
   const fd = new FormData();
@@ -735,30 +391,6 @@ async function publishNews() {
   document.getElementById('n-title').value = '';
   document.getElementById('n-summary').value = '';
   loadNews();
-}
-
-async function addArchive() {
-  const msg = document.getElementById('arch-msg');
-  const fd = new FormData();
-  fd.append('title', document.getElementById('a-title').value.trim());
-  fd.append('year_or_era', document.getElementById('a-year').value.trim());
-  fd.append('verification_status', document.getElementById('a-verified').value);
-  fd.append('details', document.getElementById('a-details').value.trim());
-
-  const res = await fetch('/api/admin/archives', {
-    method: 'POST',
-    headers: { 'Authorization': 'Bearer ' + authToken },
-    body: fd
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    msg.innerHTML = `<div class="alert alert-err">${data.detail || 'Error saving archive'}</div>`;
-    return;
-  }
-  msg.innerHTML = `<div class="alert alert-ok">Saved Archive: ${data.title}</div>`;
-  document.getElementById('a-title').value = '';
-  document.getElementById('a-details').value = '';
-  loadArchives();
 }
 
 function downloadJsonBackup() {
@@ -1526,51 +1158,6 @@ document.addEventListener("DOMContentLoaded", function () {
   refreshLeaderboards();
   setInterval(refreshLeaderboards, 30000);
 
-  var adminDash = document.getElementById("admin-dashboard");
-  if (adminDash && !document.getElementById("wq-stat-logger")) {
-    var logger = document.createElement("div");
-    logger.id = "wq-stat-logger";
-    logger.className = "card";
-    logger.style.marginTop = "12px";
-    var lh = document.createElement("h4");
-    lh.textContent = "Record Match Goals & Assists (Updates Leaderboards)";
-    logger.appendChild(lh);
-    var pSel = document.createElement("select");
-    var gIn = document.createElement("input"); gIn.type = "number"; gIn.min = "0"; gIn.value = "1"; gIn.placeholder = "Goals";
-    var aIn = document.createElement("input"); aIn.type = "number"; aIn.min = "0"; aIn.value = "0"; aIn.placeholder = "Assists";
-    var mIn = document.createElement("input"); mIn.placeholder = "Match label (e.g. Week 1)";
-    var sBtn = document.createElement("button"); sBtn.type = "button"; sBtn.className = "btn btn-sm btn-gold"; sBtn.textContent = "Save Goal / Assist";
-    var sMsg = document.createElement("div");
-    sBtn.onclick = async function () {
-      var fd = new FormData();
-      fd.append("player_id", pSel.value);
-      fd.append("goals", gIn.value);
-      fd.append("assists", aIn.value);
-      fd.append("match_label", mIn.value);
-      var res = await fetch("/api/admin/stats", {
-        method: "POST",
-        headers: tok() ? { "Authorization": "Bearer " + tok() } : {},
-        body: fd
-      });
-      sMsg.textContent = res.ok ? "Stats saved and leaderboards updated!" : "Sign in as Admin and enter at least 1 goal or assist.";
-      if (res.ok) refreshLeaderboards();
-    };
-    [pSel, gIn, aIn, mIn, sBtn, sMsg].forEach(function (el) {
-      el.style.margin = "4px 0";
-      logger.appendChild(el);
-    });
-    adminDash.appendChild(logger);
-    fetch("/api/admin/players", { headers: tok() ? { "Authorization": "Bearer " + tok() } : {} })
-      .then(function (r) { return r.ok ? r.json() : []; })
-      .then(function (players) {
-        players.forEach(function (p) {
-          var o = document.createElement("option");
-          o.value = p.id;
-          o.textContent = p.reg_number + " — " + p.full_name;
-          pSel.appendChild(o);
-        });
-      });
-  }
 });
 document.addEventListener("DOMContentLoaded", function () {
   var ns = "http://" + "www.w3.org/2000/svg";
@@ -2125,4 +1712,3 @@ document.addEventListener("DOMContentLoaded", function () {
 });
 
 
-document.addEventListener('DOMContentLoaded', function () { ensureWQMatchAdminControls(); });
