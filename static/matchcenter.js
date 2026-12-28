@@ -19,3 +19,227 @@
  window.loadLiveMatches=renderAll;window.loadStandingsAndMatches=renderAll;window.loadCompetitions=async function(){try{const d=await getData();state.competitions=d.competitions||[];state.activeId=d.active?.id||state.competitions[0]?.id||null;const box=$("competitions-grid");if(box)box.innerHTML=state.competitions.map(c=>`<article class="club-card"><h3>${esc(c.name)}</h3><p class="muted">${esc(c.town)} · ${c.format==='league'?'League':c.format==='knockout'?'Knockout':c.format==='group_knockout'?'Group stage + knockout':'Group stage'}</p><button class="btn btn-sm btn-outline" type="button" data-comp="${c.id}">View competition</button></article>`).join('');box?.querySelectorAll('[data-comp]').forEach(b=>b.addEventListener('click',()=>{state.activeId=b.dataset.comp;window.showTab('fixtures');renderAll();}));}catch(e){const box=$("competitions-grid");if(box)box.textContent=e.message;}};
  document.addEventListener("DOMContentLoaded",()=>{setup();renderAll();});
 })();
+(function () {
+  function safeClubImg(img, logoUrl, code) {
+    const fallback = window.wqClubPlaceholder ? window.wqClubPlaceholder(code) : '';
+    img.src = window.wqClubLogoSrc ? window.wqClubLogoSrc(logoUrl, code) : (logoUrl || fallback);
+    img.onerror = function () {
+      this.onerror = null;
+      if (fallback) this.src = fallback;
+    };
+  }
+
+  function renderHalfPitch(side, isAway) {
+    const pitch = document.createElement('div');
+    pitch.className = 'wq-lu-pitch';
+    const order = isAway ? ['FWD', 'MID', 'DEF', 'GK'] : ['GK', 'DEF', 'MID', 'FWD'];
+    order.forEach(function (lineKey) {
+      const group = (side.starters || []).filter(function (p) { return p.line === lineKey; });
+      if (!group.length) return;
+      const row = document.createElement('div');
+      row.className = 'wq-lu-row';
+      group.forEach(function (p) {
+        const node = document.createElement('div');
+        node.className = 'wq-lu-node';
+        const shirt = document.createElement('div');
+        shirt.className = 'wq-lu-shirt' + (isAway ? ' away' : '');
+        shirt.textContent = p.jersey_number || '•';
+        const nm = document.createElement('div');
+        nm.className = 'wq-lu-name';
+        nm.textContent = p.full_name;
+        node.append(shirt, nm);
+        row.appendChild(node);
+      });
+      pitch.appendChild(row);
+    });
+    return pitch;
+  }
+
+  window.wqOpenMatchLineups = async function (matchId, container) {
+    const tok = (typeof authToken !== 'undefined' && authToken) || localStorage.getItem('wq_token') || '';
+    const res = await fetch('/api/public/matches/' + matchId + '/lineups' + (tok ? '?include_draft=true' : ''));
+    if (!res.ok) return;
+    const data = await res.json();
+    container.replaceChildren();
+
+    const panel = document.createElement('div');
+    panel.className = 'wq-lu-panel';
+
+    [
+      { side: data.home, away: false, tag: 'HOME' },
+      { side: data.away, away: true, tag: 'AWAY' }
+    ].forEach(function (cfg) {
+      const s = cfg.side;
+      const hdr = document.createElement('div');
+      hdr.style.cssText = 'display:flex;align-items:center;justify-content:space-between;margin:8px 0 4px;font-size:13px;font-weight:800;';
+      const left = document.createElement('span');
+      left.style.cssText = 'display:flex;align-items:center;gap:6px;';
+      const crest = document.createElement('img');
+      crest.className = 'wq-mc-crest';
+      safeClubImg(crest, s.logo, s.club_code);
+      left.append(crest, document.createTextNode(s.club_name + ' (' + cfg.tag + ')'));
+      const fmt = document.createElement('span');
+      fmt.textContent = s.formation;
+      hdr.append(left, fmt);
+      panel.appendChild(hdr);
+
+      if (!s.starters.length) {
+        const empty = document.createElement('div');
+        empty.className = 'wq-lu-subs';
+        empty.textContent = 'Line-up not published yet.';
+        panel.appendChild(empty);
+      } else {
+        panel.appendChild(renderHalfPitch(s, cfg.away));
+        const bench = document.createElement('div');
+        bench.className = 'wq-lu-subs';
+        bench.innerHTML = '<strong>Substitutes:</strong> ' + (
+          s.substitutes.length
+            ? s.substitutes.map(function (b) { return '#' + (b.jersey_number || '-') + ' ' + b.full_name; }).join(', ')
+            : 'None listed'
+        );
+        panel.appendChild(bench);
+      }
+
+      if (s.substitutions && s.substitutions.length) {
+        const subBox = document.createElement('div');
+        subBox.className = 'wq-lu-subs';
+        subBox.innerHTML = '<strong>Live Substitutions:</strong> ' + s.substitutions.map(function (ev) {
+          return (ev.minute ? ev.minute + "' " : '') + ev.in_name + ' for ' + ev.out_name;
+        }).join(' · ');
+        panel.appendChild(subBox);
+      }
+
+      if (tok && s.squad && s.squad.length) {
+        const adm = document.createElement('details');
+        adm.className = 'wq-lu-subs';
+        const sum = document.createElement('summary');
+        sum.textContent = 'Admin: Edit Line-Up / Live Sub (' + s.club_name + ')';
+        adm.appendChild(sum);
+
+        const fSel = document.createElement('select');
+        data.formations.forEach(function (f) {
+          const o = document.createElement('option');
+          o.value = f;
+          o.textContent = f;
+          if (f === s.formation) o.selected = true;
+          fSel.appendChild(o);
+        });
+        adm.appendChild(fSel);
+
+        const rows = s.squad.map(function (pl, idx) {
+          const existing = s.starters.concat(s.substitutes).find(function (x) { return x.player_id === pl.id; });
+          const r = document.createElement('div');
+          r.style.cssText = 'display:grid;grid-template-columns:1fr 48px 66px 76px;gap:4px;margin-top:4px;align-items:center;';
+          const nm = document.createElement('span');
+          nm.textContent = pl.full_name;
+          const num = document.createElement('input');
+          num.placeholder = '#';
+          num.value = existing ? existing.jersey_number : String(idx + 1);
+          const line = document.createElement('select');
+          ['GK', 'DEF', 'MID', 'FWD'].forEach(function (lk) {
+            const o = document.createElement('option');
+            o.value = lk;
+            o.textContent = lk;
+            if ((existing && existing.line === lk) || (!existing && pl.position.toUpperCase().slice(0, 3) === lk)) o.selected = true;
+            line.appendChild(o);
+          });
+          const role = document.createElement('select');
+          [['NONE', 'Off'], ['STARTER', 'XI'], ['SUB', 'Sub']].forEach(function (pair) {
+            const o = document.createElement('option');
+            o.value = pair[0];
+            o.textContent = pair[1];
+            if (existing && existing.role === pair[0]) o.selected = true;
+            role.appendChild(o);
+          });
+          r.append(nm, num, line, role);
+          adm.appendChild(r);
+          return { player_id: pl.id, num: num, line: line, role: role, slot: idx };
+        });
+
+        const pubBtn = document.createElement('button');
+        pubBtn.type = 'button';
+        pubBtn.className = 'btn btn-sm btn-gold';
+        pubBtn.style.marginTop = '6px';
+        pubBtn.textContent = 'Publish Line-Up';
+        pubBtn.onclick = async function () {
+          const entries = rows
+            .filter(function (x) { return x.role.value !== 'NONE'; })
+            .map(function (x) {
+              return {
+                player_id: x.player_id,
+                jersey_number: x.num.value.trim(),
+                line: x.line.value,
+                role: x.role.value,
+                slot: x.slot
+              };
+            });
+          await fetch('/api/admin/matches/' + matchId + '/lineups', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok },
+            body: JSON.stringify({
+              club_id: s.club_id,
+              formation: fSel.value,
+              entries: entries,
+              is_published: true,
+              substitutions: s.substitutions || []
+            })
+          });
+          window.wqOpenMatchLineups(matchId, container);
+        };
+        adm.appendChild(pubBtn);
+
+        if (s.starters.length && s.substitutes.length) {
+          const subRow = document.createElement('div');
+          subRow.style.cssText = 'display:grid;grid-template-columns:52px 1fr 1fr auto;gap:4px;margin-top:8px;';
+          const minIn = document.createElement('input');
+          minIn.placeholder = "Min'";
+          const outSel = document.createElement('select');
+          s.starters.forEach(function (st) {
+            const o = document.createElement('option');
+            o.value = st.player_id;
+            o.textContent = 'OUT: ' + st.full_name;
+            outSel.appendChild(o);
+          });
+          const inSel = document.createElement('select');
+          s.substitutes.forEach(function (sb) {
+            const o = document.createElement('option');
+            o.value = sb.player_id;
+            o.textContent = 'IN: ' + sb.full_name;
+            inSel.appendChild(o);
+          });
+          const subBtn = document.createElement('button');
+          subBtn.type = 'button';
+          subBtn.className = 'btn btn-sm';
+          subBtn.textContent = 'Make Sub';
+          subBtn.onclick = async function () {
+            await fetch('/api/admin/matches/' + matchId + '/substitutions', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok },
+              body: JSON.stringify({
+                club_id: s.club_id,
+                player_out_id: Number(outSel.value),
+                player_in_id: Number(inSel.value),
+                minute: minIn.value.trim()
+              })
+            });
+            window.wqOpenMatchLineups(matchId, container);
+          };
+          subRow.append(minIn, outSel, inSel, subBtn);
+          adm.appendChild(subRow);
+        }
+        panel.appendChild(adm);
+      }
+    });
+
+    container.appendChild(panel);
+  };
+
+  const observer = new MutationObserver(function () {
+    document.querySelectorAll('#wq-mc-wrap img.wq-mc-crest').forEach(function (img) {
+      if (img.getAttribute('src') && img.getAttribute('src').indexOf('wq_logo.png') !== -1) {
+        safeClubImg(img, '', 'CLB');
+      }
+    });
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+})();
