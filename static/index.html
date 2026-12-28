@@ -235,11 +235,10 @@
       <div class="admin-subnav">
         <button class="btn btn-sm" onclick="showAdminPanel('reg-players')">+ Register Player</button>
         <button class="btn btn-sm btn-gold" onclick="showAdminPanel('reg-clubs')">+ Register Club</button>
-        <button class="btn btn-sm" onclick="showAdminPanel('manage-matches')">Fixtures &amp; Live Scores</button>
+        <button class="btn btn-sm" onclick="showAdminPanel('manage-competitions')">Fixtures, Results &amp; Competitions</button>
         <button class="btn btn-sm btn-gold" onclick="showAdminPanel('manage-news')">News</button>
         <button class="btn btn-sm btn-outline" onclick="showAdminPanel('manage-players')">Players &amp; ID Cards</button>
         <button class="btn btn-sm btn-outline" onclick="showAdminPanel('pending-applications')">Applications <span id="pending-count"></span></button>
-        <button class="btn btn-sm btn-outline" onclick="showAdminPanel('manage-competitions')">Competitions</button>
         <button class="btn btn-sm btn-outline" onclick="showAdminPanel('security-backups')">Roles, Security &amp; Backup</button>
       </div>
 
@@ -275,30 +274,6 @@
         <button class="btn" style="margin-top:0.85rem;" onclick="registerClub()">Save Football Club</button>
       </div>
 
-      <div id="panel-manage-matches" class="card admin-panel" style="display:none;">
-        <h3>Schedule Fixture or Record Match Score</h3>
-        <div id="match-msg"></div>
-        <div class="form-grid">
-          <div><label>Competition *</label><select id="m-comp"></select></div>
-          <div><label>Stage *</label><select id="m-stage"><option value="League Match">League Match</option><option value="Group Stage">Group Stage</option><option value="Quarter-Final">Quarter-Final</option><option value="Semi-Final">Semi-Final</option><option value="Third-Place">Third-Place</option><option value="Final">Final</option></select></div>
-          <div><label>Home Club *</label><select id="m-home"></select></div>
-          <div><label>Away Club *</label><select id="m-away"></select></div>
-          <div><label>Match Date *</label><input type="date" id="m-date" /></div>
-          <div><label>Kick-Off Time</label><input type="text" id="m-time" value="16:00" /></div>
-          <div><label>Match Status *</label><select id="m-status"><option value="SCHEDULED">SCHEDULED</option><option value="LIVE">LIVE</option><option value="COMPLETED">COMPLETED</option></select></div>
-          <div><label>Home Score</label><input type="number" id="m-hscore" value="0" min="0" /></div>
-          <div><label>Away Score</label><input type="number" id="m-ascore" value="0" min="0" /></div>
-        </div>
-        <div class="form-grid" style="margin-top:0.75rem;">
-          <div><label>Goalscorers</label><input type="text" id="m-scorers" /></div>
-          <div><label>Short Match Report</label><input type="text" id="m-report" /></div>
-        </div>
-        <button class="btn btn-gold" style="margin-top:0.85rem;" onclick="createMatch()">Save Match</button>
-        <hr style="margin:1.25rem 0;border:none;border-top:1px solid var(--border);" />
-        <h3>Update Live / Ongoing Matches</h3>
-        <div id="admin-matches-list"><p class="muted">Loading matches...</p></div>
-      </div>
-
       <div id="panel-manage-news" class="card admin-panel" style="display:none;">
         <h3>Publish News</h3>
         <div id="news-msg"></div>
@@ -319,7 +294,7 @@
         <div class="form-grid">
           <div><label>Existing Competition</label><select id="wq-edit-comp"><option value="">Create new competition</option></select></div>
           <div><label>Competition Name *</label><input id="wq-comp-name" maxlength="120" placeholder="e.g. Aliero Premier League" /></div>
-          <div><label>Competition Format *</label><select id="wq-comp-format"><option value="group">Group Stage + Knockout</option><option value="league">League Table</option></select></div>
+          <div><label>Competition Format *</label><select id="wq-comp-format"><option value="group">Group Stage</option><option value="league">League</option><option value="knockout">Knockout</option><option value="group_knockout">Group Stage + Knockout</option></select></div>
           <div><label>Town / Area</label><input id="wq-comp-town" value="Aliero" /></div>
         </div>
         <p class="muted">Group format keeps separate tables for each group. League format combines all teams into one table. Changing format does not delete fixtures or results.</p>
@@ -336,9 +311,13 @@
           <div><label>Status</label><select id="wq-match-status"><option value="UPCOMING">Upcoming</option><option value="LIVE">Live</option><option value="HT">Half-time</option><option value="FT">Full-time</option><option value="POSTPONED">Postponed</option><option value="CANCELLED">Cancelled</option></select></div>
           <div><label>Home score</label><input id="wq-match-hscore" type="number" min="0" placeholder="—" /></div>
           <div><label>Away score</label><input id="wq-match-ascore" type="number" min="0" placeholder="—" /></div>
-          <div><label>Home scorers</label><input id="wq-match-hscorers" /></div>
-          <div><label>Away scorers</label><input id="wq-match-ascorers" /></div>
+          <div><label>Home goalscorers (registered player names)</label><input id="wq-match-hscorers" list="wq-player-name-options" placeholder="Full name, repeat for multiple goals" /></div>
+          <div><label>Away goalscorers (registered player names)</label><input id="wq-match-ascorers" list="wq-player-name-options" placeholder="Full name, repeat for multiple goals" /></div>
+          <div><label>Home assists (registered player names)</label><input id="wq-match-hassists" list="wq-player-name-options" placeholder="Full name, repeat for multiple assists" /></div>
+          <div><label>Away assists (registered player names)</label><input id="wq-match-aassists" list="wq-player-name-options" placeholder="Full name, repeat for multiple assists" /></div>
         </div>
+        <p class="muted">Automatic player statistics: enter registered player names separated by commas or semicolons. Repeat a name for multiple goals or assists. Goal and assist totals are recorded only when a match is saved as Full-time; editing or deleting a result recalculates/removes its totals. Appearances, cards and clean sheets are not automatically recorded.</p>
+        <datalist id="wq-player-name-options"></datalist>
         <input type="hidden" id="wq-match-id" />
         <div style="display:flex;gap:8px;margin:12px 0;flex-wrap:wrap"><button class="btn btn-gold" type="button" onclick="saveWqMatch()">Save Fixture / Result</button><button class="btn btn-outline" type="button" onclick="resetWqMatchForm()">Clear</button></div>
         <div id="wq-match-list">Select a competition to view its fixtures.</div>
