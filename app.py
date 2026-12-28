@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 import hashlib
 import hmac
@@ -837,14 +838,97 @@ def admin_audit_logs(user: User = Depends(get_current_user), db: Session = Depen
 def admin_export_backup(token: str = Query(...), db: Session = Depends(get_db)):
     user = get_user_from_token_str(token, db)
     require_roles(user, ["Super Administrator"])
+    ensure_matchcenter_tables(db)
+    ensure_news_table(db)
+    ensure_applications_table(db)
     payload = {
         "exported_at": datetime.utcnow().isoformat() + "Z",
         "platform": "WorldclassQwallo",
-        "clubs": [{"id": c.id, "name": c.name, "code": c.code, "category_scope": c.category_scope, "logo_url": c.logo_path} for c in db.query(Club).all()],
-        "players": [{"id": p.id, "registration_number": p.registration_number, "full_name": p.full_name, "date_of_birth": p.date_of_birth.isoformat(), "club_id": p.club_id, "position": p.position, "category": p.category, "indigene_lga": p.indigene_lga, "expiry_date": p.expiry_date.isoformat(), "photo_url": p.photo_path} for p in db.query(Player).all()],
-        "competitions": [{"id": comp.id, "name": comp.name, "season": comp.season, "format_type": comp.format_type} for comp in db.query(Competition).all()],
-        "matches": [{"id": m.id, "competition_id": m.competition_id, "home_club_id": m.home_club_id, "away_club_id": m.away_club_id, "match_date": m.match_date, "status": m.status, "home_score": m.home_score, "away_score": m.away_score} for m in db.query(Match).all()],
+        "clubs": [{"id": c.id, "name": c.name, "code": c.code, "category_scope": c.category_scope,
+                   "location": c.location, "founded_year": c.founded_year, "history": c.history,
+                   "achievements": c.achievements, "logo_url": c.logo_path, "is_suspended": c.is_suspended}
+                  for c in db.query(Club).all()],
+        "players": [{"id": p.id, "registration_number": p.registration_number, "full_name": p.full_name,
+                     "date_of_birth": p.date_of_birth.isoformat(), "club_id": p.club_id, "position": p.position,
+                     "category": p.category, "indigene_lga": p.indigene_lga, "phone_number": p.phone_number,
+                     "years_of_experience": p.years_of_experience, "preferred_foot": p.preferred_foot,
+                     "registration_date": p.registration_date.isoformat() if p.registration_date else None,
+                     "expiry_date": p.expiry_date.isoformat(), "status": p.status, "photo_url": p.photo_path}
+                    for p in db.query(Player).all()],
+        "player_history": [{"id": h.id, "player_id": h.player_id, "club_name": h.club_name,
+                            "position": h.position, "season_or_period": h.season_or_period,
+                            "notes": h.notes, "recorded_at": h.recorded_at.isoformat() if h.recorded_at else None}
+                           for h in db.query(PlayerHistory).all()],
+        "competitions": [{"id": comp.id, "name": comp.name, "season": comp.season,
+                          "format_type": comp.format_type, "category": comp.category,
+                          "status": comp.status, "champion": comp.champion, "description": comp.description}
+                         for comp in db.query(Competition).all()],
+        "matches": [{"id": m.id, "competition_id": m.competition_id, "stage": m.stage,
+                     "group_name": m.group_name, "home_club_id": m.home_club_id,
+                     "away_club_id": m.away_club_id, "match_date": m.match_date,
+                     "kickoff_time": m.kickoff_time, "venue": m.venue, "status": m.status,
+                     "home_score": m.home_score, "away_score": m.away_score,
+                     "goalscorers": m.goalscorers, "match_report": m.match_report}
+                    for m in db.query(Match).all()],
+        "user_accounts": [{"id": u.id, "username": u.username, "full_name": u.full_name,
+                           "role": u.role, "club_id": u.club_id, "is_active": u.is_active}
+                          for u in db.query(User).all()],
+        "archive_records": [{"id": ar.id, "title": ar.title, "year_or_era": ar.year_or_era,
+                             "category": ar.category, "verification_status": ar.verification_status,
+                             "details": ar.details} for ar in db.query(ArchiveRecord).all()],
+        "audit_logs": [{"id": log.id, "actor": log.actor, "action": log.action,
+                        "target": log.target, "details": log.details,
+                        "timestamp": log.timestamp.isoformat() if log.timestamp else None}
+                       for log in db.query(AuditLog).all()],
+        "matchcenter_competitions": [
+            {"id": r[0], "name": r[1], "format": r[2], "town": r[3], "legacy_competition_id": r[4]}
+            for r in db.execute(text("SELECT id, name, format, town, legacy_competition_id FROM wq_competitions ORDER BY id")).fetchall()
+        ],
+        "matchcenter_matches": [
+            {"id": r[0], "competition_id": r[1], "group_name": r[2], "match_date": r[3],
+             "kickoff_time": r[4], "home_club_id": r[5], "away_club_id": r[6],
+             "home_score": r[7], "away_score": r[8], "home_scorers": r[9], "away_scorers": r[10],
+             "home_assists": r[11], "away_assists": r[12], "status": r[13],
+             "legacy_match_id": r[14], "legacy_match_report": r[15]}
+            for r in db.execute(text("""
+                SELECT id, competition_id, group_name, match_date, kickoff_time,
+                       home_club_id, away_club_id, home_score, away_score,
+                       home_scorers, away_scorers, home_assists, away_assists, status,
+                       legacy_match_id, legacy_match_report
+                FROM wq_matches ORDER BY id
+            """)).fetchall()
+        ],
+        "automatic_player_stats": [
+            {"match_id": r[0], "player_id": r[1], "goals": r[2], "assists": r[3]}
+            for r in db.execute(text("SELECT match_id, player_id, goals, assists FROM wq_match_player_stats ORDER BY match_id, player_id")).fetchall()
+        ],
+        "news_posts": [
+            {"id": n.id, "title": n.title, "category": n.category, "summary": n.summary,
+             "author": n.author, "published_at": n.published_at.isoformat() if n.published_at else None}
+            for n in db.query(NewsPost).order_by(NewsPost.id.asc()).all()
+        ],
+        "hub_news": [
+            {"id": r[0], "title": r[1], "body": r[2], "created_at": str(r[3])}
+            for r in db.execute(text("SELECT id, title, body, created_at FROM wq_news ORDER BY id")).fetchall()
+        ],
+        "registration_applications": [
+            {"id": r[0], "app_type": r[1], "payload_json": r[2], "asset_url": r[3],
+             "receipt_url": r[4], "status": r[5], "created_at": str(r[6])}
+            for r in db.execute(text("""
+                SELECT id, app_type, payload_json, asset_url, receipt_url, status, created_at
+                FROM registration_applications ORDER BY id
+            """)).fetchall()
+        ],
     }
+    if "match_player_stats" in inspect(db.bind).get_table_names():
+        payload["legacy_manual_player_stats"] = [
+            {"id": r[0], "player_id": r[1], "goals": r[2], "assists": r[3],
+             "match_label": r[4], "created_at": str(r[5])}
+            for r in db.execute(text("""
+                SELECT id, player_id, goals, assists, match_label, created_at
+                FROM match_player_stats ORDER BY id
+            """)).fetchall()
+        ]
     log_audit(db, user.username, "EXPORT_BACKUP", "FULL_JSON", f"Exported {len(payload['players'])} players")
     return JSONResponse(content=payload, headers={"Content-Disposition": f'attachment; filename="WorldclassQwallo_Backup_{date.today().isoformat()}.json"'})
     
@@ -919,72 +1003,28 @@ async def admin_edit_player(
     return {"id": p.id, "reg_number": p.registration_number}
 @app.get("/api/public/stats/leaders")
 def get_stat_leaders(db: Session = Depends(get_db)):
-    id_pk = "SERIAL PRIMARY KEY" if db.bind.dialect.name == "postgresql" else "INTEGER PRIMARY KEY AUTOINCREMENT"
-    db.execute(text(f"""
-        CREATE TABLE IF NOT EXISTS match_player_stats (
-            id {id_pk},
-            player_id INTEGER NOT NULL,
-            goals INTEGER NOT NULL DEFAULT 0,
-            assists INTEGER NOT NULL DEFAULT 0,
-            match_label VARCHAR(120) DEFAULT '',
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )
-    """))
-    db.commit()
+    # Leaderboards are derived only from completed Match Centre results.
+    ensure_matchcenter_tables(db)
     rows = db.execute(text("""
         SELECT p.registration_number, p.full_name, c.name AS club_name,
                COALESCE(SUM(s.goals), 0) AS goals,
                COALESCE(SUM(s.assists), 0) AS assists
-        FROM match_player_stats s
+        FROM wq_match_player_stats s
         JOIN players p ON p.id = s.player_id
         LEFT JOIN clubs c ON c.id = p.club_id
         GROUP BY p.id, p.registration_number, p.full_name, c.name
     """)).fetchall()
     items = [
-        {
-            "reg_number": r[0],
-            "full_name": r[1],
-            "club_name": r[2] or "",
-            "goals": int(r[3]),
-            "assists": int(r[4]),
-        }
+        {"reg_number": r[0], "full_name": r[1], "club_name": r[2] or "",
+         "goals": int(r[3]), "assists": int(r[4])}
         for r in rows
     ]
-    top_scorers = sorted([x for x in items if x["goals"] > 0], key=lambda x: (-x["goals"], -x["assists"], x["full_name"]))[:20]
-    top_assists = sorted([x for x in items if x["assists"] > 0], key=lambda x: (-x["assists"], -x["goals"], x["full_name"]))[:20]
+    top_scorers = sorted([x for x in items if x["goals"] > 0],
+                         key=lambda x: (-x["goals"], -x["assists"], x["full_name"]))[:20]
+    top_assists = sorted([x for x in items if x["assists"] > 0],
+                         key=lambda x: (-x["assists"], -x["goals"], x["full_name"]))[:20]
     return {"top_scorers": top_scorers, "top_assists": top_assists}
 
-@app.post("/api/admin/stats")
-async def admin_add_player_stat(
-    request: Request,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    require_roles(user, ["Super Administrator", "Registration Administrator", "News/Media Administrator"])
-    id_pk = "SERIAL PRIMARY KEY" if db.bind.dialect.name == "postgresql" else "INTEGER PRIMARY KEY AUTOINCREMENT"
-    db.execute(text(f"""
-        CREATE TABLE IF NOT EXISTS match_player_stats (
-            id {id_pk},
-            player_id INTEGER NOT NULL,
-            goals INTEGER NOT NULL DEFAULT 0,
-            assists INTEGER NOT NULL DEFAULT 0,
-            match_label VARCHAR(120) DEFAULT '',
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )
-    """))
-    form = await request.form()
-    player_id = int(form.get("player_id") or 0)
-    goals = max(0, int(form.get("goals") or 0))
-    assists = max(0, int(form.get("assists") or 0))
-    match_label = str(form.get("match_label") or "League Match").strip()[:120]
-    if player_id <= 0 or (goals == 0 and assists == 0):
-        raise HTTPException(status_code=400, detail="Select a player and enter at least 1 goal or assist")
-    db.execute(
-        text("INSERT INTO match_player_stats (player_id, goals, assists, match_label) VALUES (:pid, :g, :a, :ml)"),
-        {"pid": player_id, "g": goals, "a": assists, "ml": match_label},
-    )
-    db.commit()
-    return {"saved": True}
 
 @app.get("/print-id-card/{reg_number}", include_in_schema=False)
 def print_player_id_card(reg_number: str, db: Session = Depends(get_db)):
@@ -1301,6 +1341,132 @@ def reject_application(app_id: int, user: User = Depends(get_current_user), db: 
     db.commit()
     return {"rejected": True, "id": app_id}
 
+def migrate_legacy_competitions_and_matches(db: Session):
+    """One-time, idempotent import of old competition/match records into Match Centre."""
+    already_done = db.execute(
+        text("SELECT migration_key FROM wq_migration_state WHERE migration_key = 'legacy_matchcenter_v1'")
+    ).fetchone()
+    if already_done:
+        return
+    legacy_competitions = db.query(Competition).order_by(Competition.id.asc()).all()
+    competition_map = {}
+
+    def normalize_legacy_format(value):
+        value = (value or "").strip().lower().replace("_", " ").replace("-", " ")
+        if "league" in value:
+            return "league"
+        if "knockout" in value and ("group" in value or "stage" in value):
+            return "group_knockout"
+        if "knockout" in value or "cup" in value:
+            return "knockout"
+        return "group"
+
+    for legacy in legacy_competitions:
+        linked = db.execute(
+            text("SELECT id FROM wq_competitions WHERE legacy_competition_id = :legacy_id"),
+            {"legacy_id": legacy.id},
+        ).fetchone()
+        if linked:
+            competition_map[legacy.id] = linked[0]
+            continue
+        same_name = db.execute(
+            text("SELECT id FROM wq_competitions WHERE lower(name) = lower(:name) ORDER BY id LIMIT 1"),
+            {"name": legacy.name.strip()},
+        ).fetchone()
+        if same_name:
+            new_id = same_name[0]
+            db.execute(
+                text("UPDATE wq_competitions SET legacy_competition_id = :legacy_id WHERE id = :id AND legacy_competition_id IS NULL"),
+                {"legacy_id": legacy.id, "id": new_id},
+            )
+        else:
+            new_id = db.execute(
+                text("""
+                    INSERT INTO wq_competitions (name, format, town, legacy_competition_id)
+                    VALUES (:name, :format, 'Aliero', :legacy_id)
+                    RETURNING id
+                """),
+                {"name": legacy.name.strip()[:120], "format": normalize_legacy_format(legacy.format_type), "legacy_id": legacy.id},
+            ).scalar()
+        competition_map[legacy.id] = new_id
+
+    legacy_matches = db.query(Match).order_by(Match.id.asc()).all()
+    for legacy_match in legacy_matches:
+        exists = db.execute(
+            text("SELECT id FROM wq_matches WHERE legacy_match_id = :legacy_id"),
+            {"legacy_id": legacy_match.id},
+        ).fetchone()
+        if exists:
+            continue
+        new_competition_id = competition_map.get(legacy_match.competition_id)
+        if not new_competition_id:
+            continue
+        home_exists = db.query(Club.id).filter(Club.id == legacy_match.home_club_id).first()
+        away_exists = db.query(Club.id).filter(Club.id == legacy_match.away_club_id).first()
+        if not home_exists or not away_exists:
+            continue
+        fmt = db.execute(
+            text("SELECT format FROM wq_competitions WHERE id = :id"),
+            {"id": new_competition_id},
+        ).scalar() or "group"
+        old_status = (legacy_match.status or "SCHEDULED").strip().upper()
+        status = {
+            "SCHEDULED": "UPCOMING", "COMPLETED": "FT", "FINISHED": "FT",
+            "FULL TIME": "FT", "FULL_TIME": "FT", "HALF TIME": "HT",
+            "HALF_TIME": "HT",
+        }.get(old_status, old_status)
+        if status not in ("UPCOMING", "LIVE", "HT", "FT", "POSTPONED", "CANCELLED"):
+            status = "UPCOMING"
+        group_name = (legacy_match.group_name or "").strip()
+        if fmt == "league":
+            group_name = "League"
+        elif not group_name:
+            stage = (legacy_match.stage or "").strip()
+            group_name = stage if stage and stage.lower() != "league match" else "Group A"
+        duplicate = db.execute(
+            text("""
+                SELECT id FROM wq_matches
+                WHERE competition_id = :cid AND match_date = :md
+                  AND home_club_id = :hid AND away_club_id = :aid
+                  AND group_name = :grp
+                ORDER BY id LIMIT 1
+            """),
+            {"cid": new_competition_id, "md": str(legacy_match.match_date), "hid": legacy_match.home_club_id,
+             "aid": legacy_match.away_club_id, "grp": group_name},
+        ).fetchone()
+        if duplicate:
+            db.execute(
+                text("UPDATE wq_matches SET legacy_match_id = :legacy_id WHERE id = :id AND legacy_match_id IS NULL"),
+                {"legacy_id": legacy_match.id, "id": duplicate[0]},
+            )
+            continue
+        db.execute(
+            text("""
+                INSERT INTO wq_matches (
+                    competition_id, group_name, match_date, kickoff_time,
+                    home_club_id, away_club_id, home_score, away_score,
+                    home_scorers, away_scorers, home_assists, away_assists,
+                    status, legacy_match_id, legacy_match_report
+                ) VALUES (
+                    :cid, :grp, :md, :mt, :hid, :aid, :hs, :ascore,
+                    '', '', '', '', :status, :legacy_id, :report
+                )
+            """),
+            {"cid": new_competition_id, "grp": group_name,
+             "md": str(legacy_match.match_date), "mt": str(legacy_match.kickoff_time or "16:00"),
+             "hid": legacy_match.home_club_id, "aid": legacy_match.away_club_id,
+             "hs": legacy_match.home_score, "ascore": legacy_match.away_score,
+             "status": status, "legacy_id": legacy_match.id,
+             "report": legacy_match.match_report or ""},
+        )
+    db.execute(text("""
+        INSERT INTO wq_migration_state (migration_key)
+        VALUES ('legacy_matchcenter_v1')
+        ON CONFLICT (migration_key) DO NOTHING
+    """))
+    db.commit()
+
+
 def ensure_matchcenter_tables(db: Session):
     id_pk = "SERIAL PRIMARY KEY" if db.bind.dialect.name == "postgresql" else "INTEGER PRIMARY KEY AUTOINCREMENT"
     db.execute(text(f"""
@@ -1308,7 +1474,8 @@ def ensure_matchcenter_tables(db: Session):
             id {id_pk},
             name VARCHAR(120) NOT NULL UNIQUE,
             format VARCHAR(16) NOT NULL DEFAULT 'group',
-            town VARCHAR(60) NOT NULL DEFAULT 'Aliero'
+            town VARCHAR(60) NOT NULL DEFAULT 'Aliero',
+            legacy_competition_id INTEGER
         )
     """))
     db.execute(text(f"""
@@ -1324,7 +1491,40 @@ def ensure_matchcenter_tables(db: Session):
             away_score INTEGER,
             home_scorers TEXT DEFAULT '',
             away_scorers TEXT DEFAULT '',
-            status VARCHAR(16) NOT NULL DEFAULT 'UPCOMING'
+            home_assists TEXT DEFAULT '',
+            away_assists TEXT DEFAULT '',
+            status VARCHAR(16) NOT NULL DEFAULT 'UPCOMING',
+            legacy_match_id INTEGER,
+            legacy_match_report TEXT DEFAULT ''
+        )
+    """))
+    # Safe additive migration for databases created by earlier versions.
+    match_columns = {column["name"] for column in inspect(db.bind).get_columns("wq_matches")}
+    for column_name, sql_type in (
+        ("home_assists", "TEXT DEFAULT ''"),
+        ("away_assists", "TEXT DEFAULT ''"),
+        ("legacy_match_id", "INTEGER"),
+        ("legacy_match_report", "TEXT DEFAULT ''"),
+    ):
+        if column_name not in match_columns:
+            db.execute(text(f"ALTER TABLE wq_matches ADD COLUMN {column_name} {sql_type}"))
+    competition_columns = {column["name"] for column in inspect(db.bind).get_columns("wq_competitions")}
+    if "legacy_competition_id" not in competition_columns:
+        db.execute(text("ALTER TABLE wq_competitions ADD COLUMN legacy_competition_id INTEGER"))
+    db.execute(text(f"""
+        CREATE TABLE IF NOT EXISTS wq_match_player_stats (
+            id {id_pk},
+            match_id INTEGER NOT NULL,
+            player_id INTEGER NOT NULL,
+            goals INTEGER NOT NULL DEFAULT 0,
+            assists INTEGER NOT NULL DEFAULT 0,
+            UNIQUE(match_id, player_id)
+        )
+    """))
+    db.execute(text("""
+        CREATE TABLE IF NOT EXISTS wq_migration_state (
+            migration_key VARCHAR(80) PRIMARY KEY,
+            completed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     """))
     db.commit()
@@ -1358,6 +1558,7 @@ def ensure_matchcenter_tables(db: Session):
             except Exception:
                 db.rollback()
     db.commit()
+    migrate_legacy_competitions_and_matches(db)
 
 @app.get("/api/public/matchcenter")
 def get_matchcenter(competition_id: Optional[int] = None, db: Session = Depends(get_db)):
@@ -1391,7 +1592,7 @@ def get_matchcenter(competition_id: Optional[int] = None, db: Session = Depends(
         text("""
             SELECT id, group_name, match_date, kickoff_time,
                    home_club_id, away_club_id, home_score, away_score,
-                   home_scorers, away_scorers, status
+                   home_scorers, away_scorers, home_assists, away_assists, status
             FROM wq_matches
             WHERE competition_id = :cid
             ORDER BY match_date ASC, kickoff_time ASC, id ASC
@@ -1402,7 +1603,7 @@ def get_matchcenter(competition_id: Optional[int] = None, db: Session = Depends(
     matches = []
     buckets = {}
     for r in mrows:
-        mid, grp, mdate, mtime, hid, aid, hs, ascore, hsc, asc, st = r
+        mid, grp, mdate, mtime, hid, aid, hs, ascore, hsc, asc, ha, aa, st = r
         gname = "League" if active["format"] == "league" else (grp.strip() or "Group A")
         home = clubs_map.get(hid, {"id": hid, "name": "TBD", "code": "TBD", "logo": "/static/wq_logo.png"})
         away = clubs_map.get(aid, {"id": aid, "name": "TBD", "code": "TBD", "logo": "/static/wq_logo.png"})
@@ -1415,13 +1616,21 @@ def get_matchcenter(competition_id: Optional[int] = None, db: Session = Depends(
             "away": away,
             "home_score": hs,
             "away_score": ascore,
-            "home_scorers": [x.strip() for x in (hsc or "").split(",") if x.strip()],
-            "away_scorers": [x.strip() for x in (asc or "").split(",") if x.strip()],
+            "home_scorers": [x.strip() for x in re.split(r"[,;]", hsc or "") if x.strip()],
+            "away_scorers": [x.strip() for x in re.split(r"[,;]", asc or "") if x.strip()],
+            "home_assists": [x.strip() for x in re.split(r"[,;]", ha or "") if x.strip()],
+            "away_assists": [x.strip() for x in re.split(r"[,;]", aa or "") if x.strip()],
             "status": st,
         })
         # Group-stage competitions show tables only for actual groups; knockout rounds
         # remain visible as fixtures but must not create misleading mini-tables.
-        is_table_match = active["format"] == "league" or grp.strip().lower().startswith("group")
+        is_table_match = (
+            active["format"] == "league"
+            or (
+                active["format"] in ("group", "group_knockout", "groups")
+                and grp.strip().lower().startswith("group")
+            )
+        )
         if not is_table_match:
             continue
         grp_table = buckets.setdefault(gname, {})
@@ -1470,6 +1679,59 @@ def get_matchcenter(competition_id: Optional[int] = None, db: Session = Depends(
         "tables": tables,
     }
 
+def build_match_stat_rows(db: Session, home_club_id: int, away_club_id: int,
+                           home_scorers: str, away_scorers: str,
+                           home_assists: str, away_assists: str,
+                           status: str):
+    """Resolve entered scorer/assist names to registered players for this match."""
+    if status != "FT":
+        return []
+    totals = {}
+
+    def resolve_names(raw_names: str, club_id: int, stat_name: str):
+        names = [name.strip() for name in re.split(r"[,;]", raw_names or "") if name.strip()]
+        for name in names:
+            matches = db.query(Player).filter(
+                Player.club_id == club_id,
+                Player.full_name.ilike(name)
+            ).all()
+            if len(matches) != 1:
+                if not matches:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f'{stat_name} "{name}" is not a registered player of the selected club.'
+                    )
+                raise HTTPException(
+                    status_code=400,
+                    detail=f'More than one registered player named "{name}" belongs to the selected club. Resolve the duplicate names before recording stats.'
+                )
+            player_id = matches[0].id
+            totals.setdefault(player_id, {"goals": 0, "assists": 0})
+            totals[player_id][stat_name] += 1
+
+    resolve_names(home_scorers, home_club_id, "goals")
+    resolve_names(away_scorers, away_club_id, "goals")
+    resolve_names(home_assists, home_club_id, "assists")
+    resolve_names(away_assists, away_club_id, "assists")
+    return [
+        {"player_id": player_id, "goals": values["goals"], "assists": values["assists"]}
+        for player_id, values in totals.items()
+    ]
+
+
+def replace_match_stat_rows(db: Session, match_id: int, rows):
+    """Idempotently replace a match's goal/assist totals; never records appearances/cards."""
+    db.execute(text("DELETE FROM wq_match_player_stats WHERE match_id = :mid"), {"mid": match_id})
+    for row in rows:
+        db.execute(
+            text("""
+                INSERT INTO wq_match_player_stats (match_id, player_id, goals, assists)
+                VALUES (:mid, :pid, :goals, :assists)
+            """),
+            {"mid": match_id, "pid": row["player_id"], "goals": row["goals"], "assists": row["assists"]},
+        )
+
+
 @app.post("/api/admin/matchcenter/match")
 async def admin_save_match(
     request: Request,
@@ -1495,6 +1757,8 @@ async def admin_save_match(
     ascore = int(as_raw) if as_raw.isdigit() else None
     hsc = str(form.get("home_scorers") or "").strip()
     asc = str(form.get("away_scorers") or "").strip()
+    ha = str(form.get("home_assists") or "").strip()
+    aa = str(form.get("away_assists") or "").strip()
     st = str(form.get("status") or "UPCOMING").strip().upper()
     st = {"SCHEDULED": "UPCOMING", "COMPLETED": "FT", "FINISHED": "FT", "FULL TIME": "FT"}.get(st, st)
     if st not in ("UPCOMING", "LIVE", "HT", "FT", "POSTPONED", "CANCELLED"):
@@ -1513,16 +1777,30 @@ async def admin_save_match(
         raise HTTPException(status_code=400, detail="Enter both scores before marking a match full-time.")
     if not grp:
         grp = "League"
+    if st == "FT":
+        home_goal_names = [name.strip() for name in re.split(r"[,;]", hsc) if name.strip()]
+        away_goal_names = [name.strip() for name in re.split(r"[,;]", asc) if name.strip()]
+        home_assist_names = [name.strip() for name in re.split(r"[,;]", ha) if name.strip()]
+        away_assist_names = [name.strip() for name in re.split(r"[,;]", aa) if name.strip()]
+        if len(home_goal_names) != hs or len(away_goal_names) != ascore:
+            raise HTTPException(
+                status_code=400,
+                detail="For a Full-time result, enter one registered goalscorer name for every goal. Repeat a name if the player scored more than once."
+            )
+        if len(home_assist_names) > hs or len(away_assist_names) > ascore:
+            raise HTTPException(status_code=400, detail="The number of assists cannot exceed the team's goals.")
+    stat_rows = build_match_stat_rows(db, hid, aid, hsc, asc, ha, aa, st)
     if mid.isdigit():
         result = db.execute(
             text("""
                 UPDATE wq_matches
                 SET competition_id=:cid, group_name=:grp, match_date=:md, kickoff_time=:mt,
                     home_club_id=:hid, away_club_id=:aid, home_score=:hs, away_score=:ascore,
-                    home_scorers=:hsc, away_scorers=:asc, status=:st
+                    home_scorers=:hsc, away_scorers=:asc,
+                    home_assists=:ha, away_assists=:aa, status=:st
                 WHERE id=:mid
             """),
-            {"cid":cid,"grp":grp,"md":mdate,"mt":mtime,"hid":hid,"aid":aid,"hs":hs,"ascore":ascore,"hsc":hsc,"asc":asc,"st":st,"mid":int(mid)},
+            {"cid":cid,"grp":grp,"md":mdate,"mt":mtime,"hid":hid,"aid":aid,"hs":hs,"ascore":ascore,"hsc":hsc,"asc":asc,"ha":ha,"aa":aa,"st":st,"mid":int(mid)},
         )
         if result.rowcount == 0:
             raise HTTPException(status_code=404, detail="Match not found.")
@@ -1532,10 +1810,10 @@ async def admin_save_match(
                 INSERT INTO wq_matches (
                     competition_id, group_name, match_date, kickoff_time,
                     home_club_id, away_club_id, home_score, away_score,
-                    home_scorers, away_scorers, status
-                ) VALUES (:cid, :grp, :md, :mt, :hid, :aid, :hs, :ascore, :hsc, :asc, :st)
+                    home_scorers, away_scorers, home_assists, away_assists, status
+                ) VALUES (:cid, :grp, :md, :mt, :hid, :aid, :hs, :ascore, :hsc, :asc, :ha, :aa, :st)
             """),
-            {"cid":cid,"grp":grp,"md":mdate,"mt":mtime,"hid":hid,"aid":aid,"hs":hs,"ascore":ascore,"hsc":hsc,"asc":asc,"st":st},
+            {"cid":cid,"grp":grp,"md":mdate,"mt":mtime,"hid":hid,"aid":aid,"hs":hs,"ascore":ascore,"hsc":hsc,"asc":asc,"ha":ha,"aa":aa,"st":st},
         )
     db.commit()
     if mid.isdigit():
@@ -1544,8 +1822,10 @@ async def admin_save_match(
     else:
         saved_id = db.execute(text("SELECT MAX(id) FROM wq_matches")).scalar()
         action = "CREATE_MATCH"
+    replace_match_stat_rows(db, saved_id, stat_rows)
+    db.commit()
     log_audit(db, user.username, action, f"Match #{saved_id}", f"{st}: {hs if hs is not None else '-'}-{ascore if ascore is not None else '-'}")
-    return {"saved": True, "id": saved_id}
+    return {"saved": True, "id": saved_id, "stats_updated": st == "FT"}
 
 
 @app.delete("/api/admin/matchcenter/match/{match_id}")
@@ -1559,8 +1839,9 @@ def delete_matchcenter_match(
     result = db.execute(text("DELETE FROM wq_matches WHERE id = :i"), {"i": match_id})
     if result.rowcount == 0:
         raise HTTPException(status_code=404, detail="Match not found.")
+    db.execute(text("DELETE FROM wq_match_player_stats WHERE match_id = :i"), {"i": match_id})
     db.commit()
-    log_audit(db, user.username, "DELETE_MATCH", f"Match #{match_id}", "Deleted match-centre fixture")
+    log_audit(db, user.username, "DELETE_MATCH", f"Match #{match_id}", "Deleted match-centre fixture and its automatic goal/assist totals")
     return {"deleted": True, "id": match_id}
 
 
@@ -1628,8 +1909,8 @@ async def save_competition(
     name = str(form.get("name") or "").strip()
     fmt = str(form.get("format") or "group").strip().lower()
     town = str(form.get("town") or "Aliero").strip()
-    if fmt not in ("group", "league"):
-        raise HTTPException(status_code=400, detail="Competition format must be group or league.")
+    if fmt not in ("group", "league", "knockout", "group_knockout"):
+        raise HTTPException(status_code=400, detail="Choose League, Group Stage, Knockout, or Group Stage + Knockout.")
     if not name:
         raise HTTPException(status_code=400, detail="Competition name is required.")
     if len(name) > 120 or len(town) > 60:
@@ -1713,31 +1994,3 @@ def serve_home():
     footer = f'<footer class="wq-footer">{links}</footer>'
     return html.replace("</body>", f"{footer}</body>")
     
-from PIL import Image, ImageDraw, ImageFont
-
-def build_brand_icons():
-    os.makedirs("static/icons", exist_ok=True)
-    specs = [
-        ("fb.png", "#1877F2", "f"),
-        ("ig.png", "#E4405F", "IG"),
-        ("yt.png", "#FF0000", "▶"),
-        ("x.png", "#000000", "X"),
-        ("tt.png", "#000000", "♪"),
-        ("th.png", "#000000", "@"),
-        ("news.png", "#E5A93C", "N"),
-        ("players.png", "#E5A93C", "P"),
-        ("clubs.png", "#E5A93C", "C"),
-        ("fixtures.png", "#E5A93C", "F"),
-    ]
-    for fname, bg, glyph in specs:
-        path = os.path.join("static/icons", fname)
-        img = Image.new("RGBA", (96, 96), (0, 0, 0, 0))
-        draw = ImageDraw.Draw(img)
-        draw.rounded_rectangle([4, 4, 92, 92], radius=24, fill=bg)
-        font = ImageFont.load_default(size=46)
-        bbox = draw.textbbox((0, 0), glyph, font=font)
-        w, h = bbox[2] - bbox[0], bbox[3] - bbox[1]
-        draw.text(((96 - w) / 2 - bbox[0], (96 - h) / 2 - bbox[1]), glyph, fill="#FFFFFF" if bg != "#E5A93C" else "#0B1F3A", font=font)
-        img.save(path, "PNG")
-
-build_brand_icons()
