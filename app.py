@@ -1634,9 +1634,6 @@ def get_matchcenter(competition_id: Optional[int] = None, db: Session = Depends(
         for c in db.query(Club).all()
     }
 
-        for c in db.query(Club).all()
-    }
-
     mrows = db.execute(
         text("""
             SELECT id, group_name, match_date, kickoff_time,
