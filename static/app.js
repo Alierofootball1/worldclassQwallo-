@@ -1517,3 +1517,45 @@ el.style.display = "none";
 }
 });
 });
+window.wqClubPlaceholder = function (clubCode) {
+  const clean = String(clubCode || 'CLB').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4) || 'CLB';
+  const ns = 'http://' + 'www.w3.org/2000/svg';
+  const svg =
+    '<svg xmlns="' + ns + '" viewBox="0 0 64 64">' +
+    '<path d="M32 4l22 8v18c0 15-9.5 25.5-22 30C19.5 55.5 10 45 10 30V12l22-8z" fill="#E2E8F0" stroke="#64748B" stroke-width="3"/>' +
+    '<text x="32" y="37" text-anchor="middle" font-family="system-ui,sans-serif" font-size="14" font-weight="800" fill="#334155">' +
+    clean +
+    '</text></svg>';
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+};
+
+window.wqClubLogoSrc = function (logoUrl, clubCode) {
+  const raw = String(logoUrl || '').trim();
+  if (!raw || raw.indexOf('wq_logo.png') !== -1) {
+    return window.wqClubPlaceholder(clubCode);
+  }
+  return raw;
+};
+
+document.addEventListener('DOMContentLoaded', function () {
+  const origRenderClubs = window.renderClubs;
+  if (typeof origRenderClubs === 'function') {
+    window.renderClubs = function () {
+      origRenderClubs();
+      document.querySelectorAll('#clubs-cards-grid .club-card').forEach(function (card) {
+        const img = card.querySelector('img.club-logo');
+        const codeStrong = card.querySelector('strong + div strong');
+        const code = codeStrong ? codeStrong.textContent.trim() : 'CLB';
+        if (!img) return;
+        const placeholder = window.wqClubPlaceholder(code);
+        if (!img.getAttribute('src') || img.getAttribute('src').indexOf('wq_logo.png') !== -1) {
+          img.src = placeholder;
+        }
+        img.onerror = function () {
+          this.onerror = null;
+          this.src = placeholder;
+        };
+      });
+    };
+  }
+});
