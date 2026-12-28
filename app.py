@@ -1624,17 +1624,16 @@ def get_matchcenter(competition_id: Optional[int] = None, db: Session = Depends(
     if not active:
         return {"competitions": [], "active": None, "matches": [], "tables": []}
 
-    clubs_map = {
+        clubs_map = {
         c.id: {
             "id": c.id,
             "name": c.name,
             "code": c.code,
-            "logo": (
-                c.logo_path
-                if (c.logo_path and (c.logo_path.startswith("http") or c.logo_path.startswith("/")))
-                else (f"/{c.logo_path}" if c.logo_path else "/static/wq_logo.png")
-            ),
+            "logo": format_media_url(c.logo_path) if c.logo_path else None,
         }
+        for c in db.query(Club).all()
+    }
+
         for c in db.query(Club).all()
     }
 
