@@ -318,6 +318,206 @@ def log_audit(db: Session, actor: str, action: str, target: str, details: str = 
     db.add(AuditLog(actor=actor, action=action, target=target, details=details))
     db.commit()
     
+SUPPORTED_FORMATIONS = {
+    "4-4-2": {"GK": 1, "DEF": 4, "MID": 4, "FWD": 2},
+    "4-3-3": {"GK": 1, "DEF": 4, "MID": 3, "FWD": 3},
+    "4-2-3-1": {"GK": 1, "DEF": 4, "MID": 5, "FWD": 1},
+    "3-5-2": {"GK": 1, "DEF": 3, "MID": 5, "FWD": 2},
+}
+
+def ensure_lineups_table(db: Session):
+    db.execute(text("""
+        CREATE TABLE IF NOT EXISTS wq_match_lineups (
+            id SERIAL PRIMARY KEY,
+            match_id INTEGER NOT NULL,
+            club_id INTEGER NOT NULL,
+            formation VARCHAR(16) NOT NULL DEFAULT '4-4-2',
+            entries_json TEXT NOT NULL DEFAULT '[]',
+            subs_log_json TEXT NOT NULL DEFAULT '[]',
+            is_published BOOLEAN NOT NULL DEFAULT FALSE,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE (match_id, club_id)
+        )
+    """))
+    db.commit()
+
+@app.get("/api/public/matches/{match_id}/lineups")
+def get_match_lineups(match_id: int, include_draft: bool = False, db: Session = Depends(get_db)):
+    import json
+    ensure_lineups_table(db)
+    mrow = db.execute(
+        text("SELECT id, home_club_id, away_club_id, status FROM wq_matches WHERE id = :m"),
+        {"m": match_id},
+    ).fetchone()
+    if not mrow:
+        raise HTTPException(status_code=404, detail="Match not found.")
+    _, home_id, away_id, status = mrow
+
+    def build_side(club_id: int):
+        club = db.query(Club).filter(Club.id == club_id).first()
+        lrow = db.execute(
+            text("""
+                SELECT formation, entries_json, subs_log_json, is_published
+                FROM wq_match_lineups
+                WHERE match_id = :m AND club_id = :c
+            """),
+            {"m": match_id, "c": club_id},
+        ).fetchone()
+        published = bool(lrow[3]) if lrow else False
+        entries = json.loads(lrow[1]) if (lrow and (published or include_draft)) else []
+        subs_log = json.loads(lrow[2]) if (lrow and (published or include_draft)) else []
+        player_map = {
+            p.id: {"id": p.id, "full_name": p.full_name, "reg_number": p.registration_number, "position": p.position}
+            for p in db.query(Player).filter(Player.club_id == club_id).all()
+        }
+        enriched = []
+        for item in entries:
+            pid = int(item.get("player_id") or 0)
+            if pid not in player_map:
+                continue
+            enriched.append({
+                "player_id": pid,
+                "full_name": player_map[pid]["full_name"],
+                "jersey_number": str(item.get("jersey_number") or "").strip(),
+                "line": str(item.get("line") or "MID").upper(),
+                "role": str(item.get("role") or "STARTER").upper(),
+                "slot": int(item.get("slot") or 0),
+            })
+        enriched.sort(key=lambda x: x["slot"])
+        return {
+            "club_id": club_id,
+            "club_name": club.name if club else "Unknown Club",
+            "club_code": club.code if club else "CLB",
+            "logo": format_media_url(club.logo_path) if (club and club.logo_path) else None,
+            "formation": lrow[0] if lrow else "4-4-2",
+            "is_published": published,
+            "starters": [x for x in enriched if x["role"] == "STARTER"],
+            "substitutes": [x for x in enriched if x["role"] == "SUB"],
+            "substitutions": subs_log,
+            "squad": list(player_map.values()),
+        }
+
+    return {
+        "match_id": match_id,
+        "status": status,
+        "formations": list(SUPPORTED_FORMATIONS.keys()),
+        "home": build_side(home_id),
+        "away": build_side(away_id),
+    }
+
+@app.post("/api/admin/matches/{match_id}/lineups")
+async def save_match_lineup(
+    match_id: int,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    import json
+    require_roles(user, ["Super Administrator", "Registration Administrator", "News/Media Administrator"])
+    ensure_lineups_table(db)
+    data = await request.json()
+    club_id = int(data.get("club_id") or 0)
+    formation = str(data.get("formation") or "4-4-2").strip()
+    if formation not in SUPPORTED_FORMATIONS:
+        raise HTTPException(status_code=400, detail="Unsupported formation.")
+    mrow = db.execute(
+        text("SELECT home_club_id, away_club_id FROM wq_matches WHERE id = :m"),
+        {"m": match_id},
+    ).fetchone()
+    if not mrow or club_id not in (mrow[0], mrow[1]):
+        raise HTTPException(status_code=400, detail="Club is not part of this match.")
+    valid_ids = {p.id for p in db.query(Player).filter(Player.club_id == club_id).all()}
+    entries = data.get("entries") or []
+    seen = set()
+    clean_entries = []
+    for idx, e in enumerate(entries):
+        pid = int(e.get("player_id") or 0)
+        if pid not in valid_ids or pid in seen:
+            raise HTTPException(status_code=400, detail="Each selected player must be unique and belong to this club.")
+        seen.add(pid)
+        line = str(e.get("line") or "MID").upper()
+        if line not in ("GK", "DEF", "MID", "FWD"):
+            line = "MID"
+        role = "STARTER" if str(e.get("role") or "STARTER").upper() == "STARTER" else "SUB"
+        clean_entries.append({
+            "player_id": pid,
+            "jersey_number": str(e.get("jersey_number") or "").strip()[:4],
+            "line": line,
+            "role": role,
+            "slot": int(e.get("slot") or idx),
+        })
+    starters = [x for x in clean_entries if x["role"] == "STARTER"]
+    if len(starters) > 11:
+        raise HTTPException(status_code=400, detail="A starting line-up cannot exceed 11 players.")
+    is_published = bool(data.get("is_published", True))
+    subs_log = data.get("substitutions") or []
+    db.execute(
+        text("""
+            INSERT INTO wq_match_lineups (match_id, club_id, formation, entries_json, subs_log_json, is_published, updated_at)
+            VALUES (:m, :c, :f, :e, :s, :p, CURRENT_TIMESTAMP)
+            ON CONFLICT (match_id, club_id)
+            DO UPDATE SET formation = EXCLUDED.formation,
+                          entries_json = EXCLUDED.entries_json,
+                          subs_log_json = EXCLUDED.subs_log_json,
+                          is_published = EXCLUDED.is_published,
+                          updated_at = CURRENT_TIMESTAMP
+        """),
+        {
+            "m": match_id,
+            "c": club_id,
+            "f": formation,
+            "e": json.dumps(clean_entries),
+            "s": json.dumps(subs_log),
+            "p": is_published,
+        },
+    )
+    db.commit()
+    return {"saved": True, "is_published": is_published}
+
+@app.post("/api/admin/matches/{match_id}/substitutions")
+async def record_live_substitution(
+    match_id: int,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    import json
+    require_roles(user, ["Super Administrator", "Registration Administrator", "News/Media Administrator"])
+    ensure_lineups_table(db)
+    data = await request.json()
+    club_id = int(data.get("club_id") or 0)
+    out_id = int(data.get("player_out_id") or 0)
+    in_id = int(data.get("player_in_id") or 0)
+    minute = str(data.get("minute") or "").strip()[:8]
+    lrow = db.execute(
+        text("SELECT entries_json, subs_log_json FROM wq_match_lineups WHERE match_id = :m AND club_id = :c"),
+        {"m": match_id, "c": club_id},
+    ).fetchone()
+    if not lrow:
+        raise HTTPException(status_code=404, detail="Publish a line-up for this club first.")
+    entries = json.loads(lrow[0] or "[]")
+    subs_log = json.loads(lrow[1] or "[]")
+    out_entry = next((x for x in entries if x["player_id"] == out_id and x["role"] == "STARTER"), None)
+    in_entry = next((x for x in entries if x["player_id"] == in_id and x["role"] == "SUB"), None)
+    if not out_entry or not in_entry:
+        raise HTTPException(status_code=400, detail="Select one active starter going off and one substitute coming on.")
+    out_entry["role"] = "SUB"
+    in_entry["role"] = "STARTER"
+    in_entry["line"] = out_entry["line"]
+    in_entry["slot"] = out_entry["slot"]
+    p_out = db.query(Player).filter(Player.id == out_id).first()
+    p_in = db.query(Player).filter(Player.id == in_id).first()
+    subs_log.append({
+        "minute": minute,
+        "out_name": p_out.full_name if p_out else str(out_id),
+        "in_name": p_in.full_name if p_in else str(in_id),
+    })
+    db.execute(
+        text("UPDATE wq_match_lineups SET entries_json = :e, subs_log_json = :s, updated_at = CURRENT_TIMESTAMP WHERE match_id = :m AND club_id = :c"),
+        {"e": json.dumps(entries), "s": json.dumps(subs_log), "m": match_id, "c": club_id},
+    )
+    db.commit()
+    return {"updated": True, "substitutions": subs_log}
 
 @app.get("/health", include_in_schema=False)
 def health_check(db: Session = Depends(get_db)):
