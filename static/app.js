@@ -1559,3 +1559,48 @@ document.addEventListener('DOMContentLoaded', function () {
     };
   }
 });
+(function () {
+  var STANDALONE = ["wq-auto-stats-card", "wq-register-page", "wq-mc-wrap"];
+
+  function closeAllStandalone() {
+    STANDALONE.forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) {
+        el.classList.remove("wq-page-open");
+        el.style.display = "none";
+      }
+    });
+  }
+
+  function openOnlyStandalone(targetId) {
+    closeAllStandalone();
+    document.querySelectorAll(".section, .tab-content").forEach(function (sec) {
+      sec.classList.remove("active");
+    });
+    var el = document.getElementById(targetId);
+    if (el) {
+      el.classList.add("wq-page-open");
+      el.style.display = "block";
+    }
+  }
+
+  var prevShowTab = window.showTab;
+  window.showTab = function (tabName) {
+    closeAllStandalone();
+    if (typeof prevShowTab === "function") prevShowTab(tabName);
+  };
+
+  document.addEventListener("click", function (e) {
+    if (e.target.closest("#wq-players-stats-nav-btn")) {
+      openOnlyStandalone("wq-auto-stats-card");
+    } else if (e.target.closest("#wq-menu-register")) {
+      openOnlyStandalone("wq-register-page");
+    } else if (e.target.closest("#wq-livescores-btn, [data-bnav='fixtures']")) {
+      openOnlyStandalone("wq-mc-wrap");
+    } else if (e.target.closest("[data-bnav='news'], [data-bnav='players'], [data-bnav='clubs'], .wq-bnav-center")) {
+      closeAllStandalone();
+    }
+  }, true);
+
+  document.addEventListener("DOMContentLoaded", closeAllStandalone);
+})();
