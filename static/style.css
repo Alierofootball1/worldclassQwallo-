@@ -745,3 +745,14 @@ footer {
   object-fit: cover;
   display: block;
 }
+#wq-auto-stats-card,
+#wq-register-page,
+#wq-mc-wrap {
+  display: none !important;
+}
+
+#wq-auto-stats-card.wq-page-open,
+#wq-register-page.wq-page-open,
+#wq-mc-wrap.wq-page-open {
+  display: block !important;
+}
